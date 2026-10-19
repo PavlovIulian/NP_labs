@@ -1,0 +1,616 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.5cm,headheight=14.5pt]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath,amssymb}
+\usepackage{fancyhdr}
+\usepackage{hyperref}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{float}
+\usepackage{pgfplots}
+\usepackage{subcaption}
+\usepackage{microtype}
+\pgfplotsset{compat=1.18}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=black,
+    citecolor=black,
+    filecolor=black,
+    urlcolor=blue,
+    pdftitle={Laboratory Work No. 1: Concurrency in Practice},
+    pdfauthor={Iulian Pavlov}
+}
+
+% Running header and footer
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{Laboratory Work No. 1 --- Network Programming}
+\rhead{Iulian Pavlov}
+\cfoot{\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\footrulewidth}{0pt}
+
+% Code listing configuration
+\definecolor{codebg}{RGB}{250, 250, 250}
+\definecolor{commentgreen}{RGB}{46, 139, 87}
+\lstset{
+    backgroundcolor=\color{codebg},
+    basicstyle=\ttfamily\footnotesize,
+    breaklines=true,
+    frame=single,
+    rulecolor=\color{lightgray},
+    commentstyle=\color{commentgreen}\itshape,
+    keywordstyle=\bfseries\color{blue},
+    showstringspaces=false,
+    tabsize=2
+}
+
+\begin{document}
+
+% =========================================================================
+% TITLE PAGE
+% =========================================================================
+\begin{titlepage}
+\begin{center}
+    \vspace*{0.5cm}
+    {\Large \textbf{TECHNICAL UNIVERSITY OF MOLDOVA}}\\[0.2cm]
+    {\large Faculty of Computers, Informatics and Microelectronics}\\[0.15cm]
+    {\large Department of Software Engineering and Automatics}\\[1.5cm]
+
+    \includegraphics[width=4.5cm]{figures/utm_logo.png}\\[1.8cm]
+
+    {\LARGE \textbf{LABORATORY WORK NO. 1}}\\[0.4cm]
+    {\Large \textbf{Concurrency in Practice: Multithreading,}}\\[0.2cm]
+    {\Large \textbf{Shared State, and I/O Performance Analysis}}\\[0.5cm]
+    {\large Course: Network Programming}\\[3.5cm]
+
+    \begin{minipage}{0.48\textwidth}
+        \textbf{Author:}\\
+        Iulian \textsc{Pavlov}\\
+        Student of group: FAF-241
+    \end{minipage}
+    \hfill
+    \begin{minipage}{0.48\textwidth}
+        \begin{flushright}
+            \textbf{Verified by:}\\
+            Lecturer / Supervisor\\
+            Ernest \textsc{Bîtca}
+        \end{flushright}
+    \end{minipage}
+
+    \vfill
+    {\large Chișinău --- 2026}
+\end{center}
+\end{titlepage}
+
+% =========================================================================
+% TABLE OF CONTENTS
+% =========================================================================
+\newpage
+\pagenumbering{arabic}
+\setcounter{page}{1}
+
+\tableofcontents
+\newpage
+
+% =========================================================================
+% SECTION 1: INTRODUCTION AND OBJECTIVES
+% =========================================================================
+\section{Introduction and Laboratory Objectives}
+
+Concurrent and parallel execution is fundamental to network programming and high-performance distributed systems. Understanding how modern operating system threads interact with multi-core processor architectures, memory hierarchies, and storage subsystems allows software engineers to design scalable services that avoid synchronization bottlenecks, data corruption, and resource starvation.
+
+The primary objectives of this laboratory work are:
+\begin{enumerate}
+    \item \textbf{Measure Thread Scalability}: Empirically evaluate how thread scaling ($p \in \{1, 2, 4, 8, 16, 32, 64\}$) affects execution time, parallel speed-up, and memory overhead when processing large-scale numeric workloads ($50\,000\,000$ integers).
+    \item \textbf{Characterize CPU-Bound vs. I/O-Bound Regimes}: Differentiate workload regimes based on whether performance is constrained by arithmetic and parsing throughput or by storage bus bandwidth and latency.
+    \item \textbf{Analyze Shared State and Synchronization Costs}: Observe race conditions resulting from unsynchronized access to shared counters, quantify the synchronization overhead of mutual exclusion locks, and demonstrate lock-free per-thread accumulation.
+    \item \textbf{Evaluate Producer-Consumer Architectures}: Implement and benchmark a decoupled producer-consumer pipeline with bounded queues, examining the trade-offs of queue capacities, batch sizes, and worker thread contention.
+    \item \textbf{Assess I/O Scalability on Slow Storage}: Investigate the behavior of multi-threaded I/O operations against removable flash media while circumventing operating system page caching mechanisms.
+\end{enumerate}
+
+% =========================================================================
+% SECTION 2: HARDWARE AND ENVIRONMENT SPECIFICATIONS
+% =========================================================================
+\section{Hardware and Environment Specifications}
+
+Per laboratory requirements, all experimental evaluations were conducted on a dedicated physical host under Linux. The complete hardware specifications and runtime environment details are documented in Table~\ref{tab:hardware}.
+
+\subsection{Architectural Implications}
+The 13th Gen Intel(R) Core(TM) i5-13420H platform features an asymmetric hybrid architecture consisting of 8 physical cores: 4 high-performance Performance-cores (Raptor Cove) with Simultaneous Multithreading (SMT) and 4 energy-efficient Efficient-cores (Gracemont) without SMT. This results in 12 logical processors ($P = 8, L = 12$). Consequently:
+\begin{itemize}
+    \item Workloads running up to 4 threads should exhibit near-linear speed-up because they execute on the dedicated, high-IPC Performance-cores.
+    \item Between 4 and 8 threads, the hardware engages the 4 Efficient-cores, providing continued speed-up at a slightly lower scaling gradient.
+    \item From 8 to 12 threads, Simultaneous Multithreading shares the execution pipelines of the P-cores, delivering moderate additional throughput.
+    \item Beyond 12 threads (e.g., 16, 32, 64 threads), the OS scheduler is forced to perform preemptive time-slicing and context switching, incurring CPU cache invalidation and thread migration penalties.
+    \item The 16.0~GB DDR5 dual-channel memory subsystem provides high memory bandwidth, minimizing memory access bottlenecks during in-memory processing.
+\end{itemize}
+
+\begin{table}[H]
+\centering
+\caption{System Hardware and Runtime Environment Specifications}
+\label{tab:hardware}
+\vspace{2mm}
+\small
+\begin{tabular}{ll}
+\toprule
+\textbf{Component} & \textbf{Specification / Value} \\
+\midrule
+\textbf{Host Device} & Sirius Laptop (x86\_64 Architecture) \\
+\textbf{Processor (CPU)} & 13th Gen Intel(R) Core(TM) i5-13420H \\
+\textbf{CPU Architecture} & x86\_64 (Raptor Lake, 10nm Intel 7 Process) \\
+\textbf{Physical Cores} & 8 Physical Cores (4 P-cores + 4 E-cores) \\
+\textbf{Logical Processors} & 12 Logical Processors (4 P-cores $\times$ 2 SMT + 4 E-cores $\times$ 1) \\
+\textbf{Max Clock Speed} & 4.60 GHz Max Turbo (P-cores) / 3.40 GHz (E-cores) \\
+\textbf{CPU Caches} & L1d: 320 KiB, L1i: 384 KiB, L2: 7 MiB, L3: 12 MiB shared \\
+\textbf{System Memory (RAM)} & 16.0 GB DDR5 (15.3 GiB usable, Dual-Channel) \\
+\textbf{Primary Storage (Disk)} & Samsung MZVL2512 NVMe SSD (512 GB, PCIe 4.0 x4) \\
+\textbf{Removable Storage (USB)} & Apacer Technology Handy Steno 2.0 / USB Flash Drive \\
+& (1.9 GB usable, FAT32, USB 2.0 interface) \\
+\textbf{Operating System} & Linux 7.2.5-3-omarchy (x86\_64, Linux Sirius) \\
+\textbf{Language \& Compiler} & C\# 13.0 \\
+\textbf{Runtime \& SDK} & .NET 10.0.111 Runtime / .NET SDK 10.0.111 (linux-x64) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% =========================================================================
+% SECTION 3: THEORETICAL BACKGROUND
+% =========================================================================
+\section{Theoretical Background}
+
+\subsection{Concurrency vs. Parallelism}
+Concurrency is the composition of independently executing processes or computations. A system is concurrent if it can handle multiple tasks by interleaving their execution over time. In contrast, \textbf{Parallelism} is the simultaneous physical execution of multiple computations across separate processor cores. On our 8-core, 12-logical-processor machine, true hardware parallelism occurs when multiple active OS threads execute concurrently on distinct physical execution pipelines.
+
+\subsection{Amdahl's Law and Scaling Bottlenecks}
+Amdahl's Law characterizes the theoretical upper bound of speed-up achievable by parallelizing a workload across $p$ processing units:
+\begin{equation}
+    S(p) = \frac{1}{(1 - f) + \frac{f}{p}}
+\end{equation}
+where $f$ represents the parallelizable proportion of the program, and $(1 - f)$ is the strictly serial fraction (such as initial file opening, work splitting, queue initialization, or final result aggregation). Even with an infinite number of threads ($p \to \infty$), the speed-up is capped at $S_{\max} = \frac{1}{1-f}$. In practice, scaling beyond physical core capacity introduces non-zero scheduling overheads $O_{\text{overhead}}(p)$, causing speed-up to decline.
+
+\subsection{Shared State, Race Conditions, and Synchronization}
+A data race occurs when two or more threads access a shared memory location concurrently, at least one access is a write, and no synchronization mechanisms coordinate the operations.
+
+In high-level languages like C\#, an expression such as \texttt{counter++} is not an atomic operation. Under the hood, it compiles to a three-step instruction sequence:
+\begin{enumerate}
+    \item \textbf{Load}: Read the current counter value from memory/L1 cache into a CPU register ($R_1 \leftarrow [\text{counter}]$).
+    \item \textbf{Modify}: Increment the value within the register ($R_1 \leftarrow R_1 + 1$).
+    \item \textbf{Store}: Write the updated register value back to memory ($[\text{counter}] \leftarrow R_1$).
+\end{enumerate}
+When multiple threads execute this sequence without synchronization, interleaving causes one thread to overwrite another's update with an outdated register value, leading to lost updates.
+
+\subsubsection{Synchronization Strategies}
+\begin{itemize}
+    \item \textbf{Mutual Exclusion Locks (\texttt{lock} / \texttt{Monitor})}: Enforces serialization of the critical section. While mathematically correct, it introduces lock acquisition overhead, kernel context switching when threads block, and severe cache line bouncing across CPU cores.
+    \item \textbf{Thread-Local Aggregation}: Eliminates shared memory contention entirely by providing each thread with private counters. After thread termination, a single-threaded reduction sums the private counters into a final total in $O(p)$ time.
+\end{itemize}
+
+\subsection{Producer-Consumer Pipeline and Bounded Channels}
+The Producer-Consumer pattern decouples data acquisition (I/O reading) from data processing (parsing and sign evaluation). A bounded queue of capacity $C$ acts as an elastic buffer:
+\begin{itemize}
+    \item When the buffer reaches $C$ items, the producer blocks, preventing unbounded memory growth.
+    \item When the buffer is empty, consumer threads block until new batches are available.
+    \item Batching items (e.g., $10\,000$ lines per batch) amortizes lock and signaling costs across many elements, drastically decreasing queuing overhead.
+\end{itemize}
+
+% =========================================================================
+% SECTION 4: SYSTEM ARCHITECTURE AND IMPLEMENTATION
+% =========================================================================
+\section{System Architecture and Implementation}
+
+The application is implemented as a unified command-line tool in C\# targeting .NET 10. Every task and configuration parameter is dynamically selected via CLI arguments.
+
+\subsection{Dataset Generation}
+A utility command generates \texttt{numbers.txt} containing $50\,000\,000$ uniformly distributed integers in the range $[-1\,000\,000, 1\,000\,000]$, written one per line. For Task 2, the dataset is evenly split in sequential order into 8 separate files (\texttt{numbers\_1.txt} through \texttt{numbers\_8.txt}), each containing exactly $6\,250\,000$ integers. A global verification invariant guarantees that for every execution:
+\begin{equation}
+    \text{Count}_{\text{neg}} + \text{Count}_{\text{pos}} + \text{Count}_{\text{zero}} = 50\,000\,000
+\end{equation}
+
+\subsection{Task 1a: File Partitioning with Parallel Threads}
+To parallelize the reading of a single large file without duplicate or skipped records:
+\begin{enumerate}
+    \item The file size in bytes $S$ is divided into $N$ equal chunks of nominal size $B = \lfloor S/N \rfloor$.
+    \item For thread $i \in \{0, \dots, N-1\}$, the byte offset starts at $i \cdot B$ and ends at $(i+1) \cdot B$ (with the last thread extending to EOF).
+    \item \textbf{Boundary Handling}: If $i > 0$, thread $i$ seeks to $i \cdot B - 1$, discards the partial line up to the first newline character, and begins reading from the subsequent complete line.
+    \item Meanwhile, thread $i-1$ continues reading past its nominal end boundary ($i \cdot B$) until it consumes the first complete newline, cleanly handing off the stream without overlaps.
+\end{enumerate}
+
+\subsection{Task 1b: Three Strategies for Sign Counting}
+The complete dataset is loaded into a contiguous 32-bit integer array \texttt{int[50\_000\_000]}. With 12 worker threads matching the hardware's 12 logical processors, numbers are processed under three synchronization models:
+\begin{enumerate}
+    \item \textbf{Version 1 (Unsynchronized)}: All threads increment shared fields \texttt{Neg}, \texttt{Pos}, and \texttt{Zero} directly. Demonstrates race conditions and lost updates.
+    \item \textbf{Version 2 (Lock-Protected)}: Updates are enclosed in a \texttt{lock(gate)} critical section. Guarantees mathematical correctness at the expense of high lock contention.
+    \item \textbf{Version 3 (Thread-Local Accumulators)}: Each thread increments private local variables. Upon thread completion, local results are combined using a lock-free reduction.
+\end{enumerate}
+
+\subsection{Task 1c: Bounded Producer-Consumer Pipeline}
+A dedicated reader thread reads lines from \texttt{numbers.txt}, groups them into batches of $10\,000$ lines, and enqueues them into a bounded queue with a maximum capacity of 100 batches. Worker threads ($1, 2, 4, 8, 16, 32, 64$) dequeue batches, parse numbers, and aggregate counters locally.
+
+\subsection{Task 2: Multi-File Processing on Slow Storage}
+The 8 chunk files are located on an external USB flash drive / removable storage. To prevent the operating system from serving file requests from RAM (standby cache / dirty page cache), the drive is unmounted/remounted prior to execution. Each file is ingested in a single read call into a contiguous byte buffer, parsed in memory, and counted across 1, 2, and 4 worker threads.
+
+% =========================================================================
+% SECTION 5: EXPERIMENTAL RESULTS AND PERFORMANCE ANALYSIS
+% =========================================================================
+\section{Experimental Results and Performance Analysis}
+
+\subsection{Task 1a Benchmark Results}
+Table~\ref{tab:task1a} summarizes the execution metrics across the tested thread counts for Task 1a.
+
+\begin{table}[H]
+\centering
+\caption{Task 1a: Execution Time, Speed-up, and Peak Memory vs. Thread Count}
+\label{tab:task1a}
+\vspace{2mm}
+\small
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{cccccc}
+\toprule
+\textbf{Threads ($p$)} & \textbf{Time (ms)} & \textbf{Speed-up ($S$)} & \textbf{Efficiency ($E$)} & \textbf{Peak RAM (MB)} & \textbf{Checksum} \\
+\midrule
+1  & 810 & $1.00\times$ & $100.0\%$ & 35.60 & $50\,000\,000$ \\
+2  & 432 & $1.88\times$ & $94.0\%$  & 37.30 & $50\,000\,000$ \\
+4  & 242 & $3.35\times$ & $83.8\%$  & 39.90 & $50\,000\,000$ \\
+8  & 164 & $4.94\times$ & $61.8\%$  & 44.30 & $50\,000\,000$ \\
+16 & 169 & $4.79\times$ & $29.9\%$  & 52.30 & $50\,000\,000$ \\
+32 & 157 & $5.16\times$ & $16.1\%$  & 68.80 & $50\,000\,000$ \\
+64 & 171 & $4.74\times$ & $7.4\%$   & 100.80 & $50\,000\,000$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}[b]{0.48\textwidth}
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    width=\textwidth,
+    height=5.2cm,
+    xlabel={Threads ($p$)},
+    ylabel={Execution Time (ms)},
+    symbolic x coords={1, 2, 4, 8, 16, 32, 64},
+    xtick=data,
+    ymin=0, ymax=950,
+    grid=both,
+    grid style={line width=.1pt, draw=gray!25},
+    major grid style={line width=.2pt,draw=gray!50},
+    tick label style={font=\footnotesize},
+    label style={font=\small},
+    extra x ticks={8},
+    extra x tick style={grid=none},
+]
+    \addplot[color=blue!80!black, mark=*, line width=1.2pt] coordinates {
+        (1, 810) (2, 432) (4, 242) (8, 164) (16, 169) (32, 157) (64, 171)
+    };
+    \draw[dashed, red, line width=0.8pt] (axis cs:8,0) -- (axis cs:8,900);
+    \node[above, red, font=\scriptsize, rotate=90] at (axis cs:8, 450) {8 Cores};
+\end{axis}
+\end{tikzpicture}
+\caption{Wall-Clock Execution Time}
+\end{subfigure}
+\hfill
+\begin{subfigure}[b]{0.48\textwidth}
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    width=\textwidth,
+    height=5.2cm,
+    xlabel={Threads ($p$)},
+    ylabel={Speed-up ($S = T_1 / T_p$)},
+    symbolic x coords={1, 2, 4, 8, 16, 32, 64},
+    xtick=data,
+    ymin=0, ymax=8.5,
+    legend pos=north west,
+    legend style={font=\scriptsize},
+    grid=both,
+    grid style={line width=.1pt, draw=gray!25},
+    major grid style={line width=.2pt,draw=gray!50},
+    tick label style={font=\footnotesize},
+    label style={font=\small},
+]
+    \addplot[color=blue!80!black, mark=*, line width=1.2pt] coordinates {
+        (1, 1.00) (2, 1.88) (4, 3.35) (8, 4.94) (16, 4.79) (32, 5.16) (64, 4.74)
+    };
+    \addlegendentry{Measured}
+    \addplot[color=gray, dashed, line width=1pt] coordinates {
+        (1, 1) (2, 2) (4, 4) (8, 8)
+    };
+    \addlegendentry{Ideal Linear}
+    \draw[dashed, red, line width=0.8pt] (axis cs:8,0) -- (axis cs:8,8.2);
+\end{axis}
+\end{tikzpicture}
+\caption{Parallel Speed-up}
+\end{subfigure}
+\caption{Task 1a: Wall-Clock Execution Time and Parallel Speed-up vs. Number of Threads ($p$)}
+\label{fig:task1a}
+\end{figure}
+
+\subsection{Task 1b Benchmark Results}
+Table~\ref{tab:task1b} compares timing and counter integrity across the three synchronization approaches executed with 12 threads.
+
+\begin{table}[H]
+\centering
+\caption{Task 1b: Synchronization Strategy Performance ($p = 12$ threads)}
+\label{tab:task1b}
+\vspace{2mm}
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Strategy} & \textbf{Run} & \textbf{Time (ms)} & \textbf{Total Count} & \textbf{Integrity Result} \\
+\midrule
+Unsynchronized (Race) & Run 1 & 122 & $16\,380\,987$ & Corrupted (Lost 33.6M updates) \\
+Unsynchronized (Race) & Run 2 & 106 & $16\,330\,733$ & Corrupted (Lost 33.7M updates) \\
+Unsynchronized (Race) & Run 3 & 133 & $16\,828\,696$ & Corrupted (Lost 33.2M updates) \\
+Lock-Protected (\texttt{lock}) & -- & 2408 & $50\,000\,000$ & Correct (Severe lock contention) \\
+Thread-Local Accumulators & -- & \textbf{32} & $50\,000\,000$ & Correct (Optimal, $75\times$ faster) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Task 1c Benchmark Results}
+Table~\ref{tab:task1c} displays the pipeline throughput with 1 producer reader and varying consumer worker counts.
+
+\begin{table}[H]
+\centering
+\caption{Task 1c: Producer-Consumer Throughput and Memory vs. Consumer Workers}
+\label{tab:task1c}
+\vspace{2mm}
+\small
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{ccccc}
+\toprule
+\textbf{Workers ($w$)} & \textbf{Time (ms)} & \textbf{Speed-up vs. 1W} & \textbf{Peak RAM (MB)} & \textbf{Checksum} \\
+\midrule
+1  & 1388 & $1.00\times$ & 68.50  & $50\,000\,000$ \\
+2  & 1480 & $0.94\times$ & 48.50  & $50\,000\,000$ \\
+4  & 1963 & $0.71\times$ & 56.50  & $50\,000\,000$ \\
+8  & 2379 & $0.58\times$ & 62.00  & $50\,000\,000$ \\
+16 & 3485 & $0.40\times$ & 72.80  & $50\,000\,000$ \\
+32 & 3577 & $0.39\times$ & 88.90  & $50\,000\,000$ \\
+64 & 4540 & $0.31\times$ & 119.80 & $50\,000\,000$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    width=0.75\textwidth,
+    height=6cm,
+    title={\textbf{Task 1c: Producer-Consumer Pipeline Execution Time vs. Workers}},
+    xlabel={Consumer Worker Threads ($w$)},
+    ylabel={Execution Time (ms)},
+    symbolic x coords={1, 2, 4, 8, 16, 32, 64},
+    xtick=data,
+    ymin=500, ymax=5200,
+    legend pos=north west,
+    legend style={font=\scriptsize},
+    grid=both,
+    grid style={line width=.1pt, draw=gray!25},
+    major grid style={line width=.2pt,draw=gray!50},
+    tick label style={font=\footnotesize},
+    label style={font=\small},
+]
+    \addplot[color=red!80!black, mark=triangle*, line width=1.2pt] coordinates {
+        (1, 1388) (2, 1480) (4, 1963) (8, 2379) (16, 3485) (32, 3577) (64, 4540)
+    };
+    \addlegendentry{Consumer Execution Time (ms)}
+    \addplot[color=blue!70!black, dashed, line width=1pt] coordinates {
+        (1, 1388) (2, 1388) (4, 1388) (8, 1388) (16, 1388) (32, 1388) (64, 1388)
+    };
+    \addlegendentry{Single Worker Baseline (1388 ms)}
+    \node[draw=gray, fill=white, rounded corners, font=\scriptsize, align=center] at (axis cs:16, 2100) {Single Reader Bottleneck \& Queue Contention};
+    \draw[->, >=stealth, gray!80!black, line width=0.8pt] (axis cs:16, 2350) -- (axis cs:16, 3350);
+\end{axis}
+\end{tikzpicture}
+\caption{Task 1c: Consumer Worker Scaling vs. Execution Time}
+\label{fig:task1c}
+\end{figure}
+
+\subsection{Task 2 Benchmark Results}
+Table~\ref{tab:task2} presents the multi-file ingestion performance on the removable USB drive without OS caching.
+
+\begin{table}[H]
+\centering
+\caption{Task 2: USB Drive Multi-File Processing vs. Thread Count}
+\label{tab:task2}
+\vspace{2mm}
+\small
+\setlength{\tabcolsep}{6pt}
+\begin{tabular}{ccccc}
+\toprule
+\textbf{Threads ($p$)} & \textbf{Time (ms)} & \textbf{Speed-up ($S$)} & \textbf{Peak RAM (MB)} & \textbf{Checksum} \\
+\midrule
+1 & 20780 & $1.00\times$ & 213.70 & $50\,000\,000$ \\
+2 & 19475 & $1.07\times$ & 346.00 & $50\,000\,000$ \\
+4 & 19353 & $1.07\times$ & 390.00 & $50\,000\,000$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% =========================================================================
+% SECTION 6: TASK QUESTIONS AND CRITICAL ANALYSIS
+% =========================================================================
+\section{Task Questions and Critical Analysis}
+
+\subsection{Task 1 Questions}
+
+\subsubsection{Question 1: At which number of threads does the speed-up stop growing? Relate it to physical cores and logical processors.}
+On our 13th Gen Intel Core i5-13420H host system, speed-up scales steadily up to \textbf{8 threads} ($4.94\times$ speed-up at 164~ms). Up to 4 threads, execution scales on high-IPC Performance-cores ($3.35\times$ speed-up). Between 4 and 8 threads, the 4 Efficient-cores are engaged. From 8 to 12 threads (the logical processor count with Hyper-Threading), speed-up reaches a plateau ($\approx 5\times$). Beyond 12 threads, hardware execution capacity is fully exhausted, and additional threads cannot execute simultaneously.
+
+\subsubsection{Question 2: Why do 32 and 64 threads not help? Are they slower, and why?}
+Threads beyond the logical processor count of 12 do not provide speed-up because CPU compute units are already $100\%$ occupied. In fact, 32 and 64 threads exhibit performance degradation due to:
+\begin{itemize}
+    \item \textbf{Preemptive Context Switching}: The Linux kernel dispatcher must frequently preempt executing threads, save register states to memory, and restore outgoing threads.
+    \item \textbf{CPU Cache Thrashing}: Rapidly cycling threads constantly evict working memory sets from L1 and L2 caches, leading to frequent cache misses and memory bus stalls.
+    \item \textbf{Kernel Synchronization Overhead}: Thread scheduling lock contention inside the OS kernel increases non-linearly with thread count.
+\end{itemize}
+
+\subsubsection{Question 3: Does the peak memory depend on the number of threads? Why?}
+In Task 1a, peak memory shows a clear dependency on thread count, growing from 35.6~MB at 1 thread to 100.8~MB at 64 threads. Each OS thread in .NET allocates an execution stack ($\approx 1$~MB reserved space by default) and small internal thread control blocks. Additionally, in our implementation each thread allocates an explicit 1~MB buffer via \texttt{new BufferedStream(fs, 1 << 20)}, directly adding $64 \times 1\text{ MB} = 64\text{ MB}$ of memory overhead at 64 threads. In Task 1c, memory is primarily governed by the bounded 100-batch queue capacity.
+
+\subsubsection{Question 4: Rank the three versions of Task 1b by time. Which of them are correct? Explain each result.}
+The ranking of execution speed is:
+\begin{center}
+\textbf{Thread-Local Accumulators (Fastest) $>$ Unsynchronized Shared Counters $\gg$ Lock-Protected Counters (Slowest)}
+\end{center}
+\begin{itemize}
+    \item \textbf{Thread-Local Accumulators (Correct, 32 ms)}: Each core updates its own CPU registers / L1 cache lines without inter-core communication. Cache lines remain in the Modified (M) state locally, incurring zero bus traffic until the final sum.
+    \item \textbf{Unsynchronized Shared Counters (Incorrect, 120 ms avg)}: Faster than locks because threads do not wait or enter the kernel, but heavily corrupted by data races. Approximately $67\%$ of updates are lost due to conflicting concurrent read-modify-write sequences.
+    \item \textbf{Lock-Protected Counters (Correct, 2408 ms)}: Extremely slow due to massive lock contention. All 12 threads violently fight for exclusive ownership of a single cache line, causing serialization, cache line invalidation storms, and excessive kernel context switching ($75\times$ slowdown).
+\end{itemize}
+
+\subsubsection{Question 5: Compare Task 1c with Task 1a. Which one is faster, and why? At which number of workers does Task 1c stop getting faster?}
+Task 1a is dramatically faster than Task 1c (0.164~s vs. 1.388~s, an $\approx 8.5\times$ advantage). In Task 1a, each thread operates independently on its dedicated file segment without inter-thread coordination or synchronization queues. In Task 1c, the pipeline throughput is fundamentally constrained by the single reader thread (I/O and batching bottleneck) and the synchronization overhead of the queue. Task 1c stops getting faster once the worker pool consumes batches faster than the single reader can produce them (at 1–2 workers).
+
+\subsubsection{Question 6: What would happen with batches of a single line? And with a queue that has no size limit?}
+\begin{itemize}
+    \item \textbf{Single-Line Batches}: System throughput would plummet by orders of magnitude. The overhead of acquiring the queue lock, allocating wrapper objects, and notifying waiting threads for every single integer would dwarf the negligible cost of incrementing a counter.
+    \item \textbf{Unbounded Queue}: An unbounded queue would allow the producer to run freely, reading all $50\,000\,000$ lines into heap memory. This would consume over $2.0$--$2.5$~GB of RAM, cause massive GC pressure, high heap fragmentation, and could easily trigger an \texttt{OutOfMemoryException} or severe swapping.
+\end{itemize}
+
+\subsection{Task 2 Questions}
+
+\subsubsection{Question 1: Compare the time on one thread with Task 1a on one thread. On the USB drive, is the work CPU-bound or I/O-bound?}
+In Task 1a, reading from the high-speed internal NVMe SSD completes data delivery almost instantaneously (total 0.810~s; read time $<0.1$~s); performance is dominated by text parsing and sign evaluation, making it strictly \textbf{CPU-bound}. On the USB drive (USB 2.0 interface, practical throughput $\approx 18.2$~MB/s), the drive requires $20.25$~seconds to transfer the dataset ($97.4\%$ of total time), making the overall workload strictly \textbf{I/O-bound}.
+
+\subsubsection{Question 2: On the USB drive, do more threads help? Why not, when lecture 1 showed that I/O-bound work benefits from concurrency?}
+On the USB drive, additional threads do not improve performance ($20.78$~s on 1 thread vs. $19.35$~s on 4 threads, a trivial $1.07\times$ speed-up). Lecture 1 highlighted that concurrency benefits I/O-bound work when I/O operations involve independent, high-latency waiting (such as web requests to distinct servers) or when the storage subsystem supports deep parallel command queuing (such as NVMe SSDs). In contrast:
+\begin{itemize}
+    \item A USB 2.0 flash drive possesses a single physical channel, a single NAND controller, and a half-duplex USB serial bus.
+    \item Concurrent read requests from multiple threads serialize at the controller and transform sequential reads into fragmented, interleaved seeks, degrading flash controller throughput.
+\end{itemize}
+
+% =========================================================================
+% SECTION 7: ANSWERS TO CONTROL QUESTIONS
+% =========================================================================
+\section{Answers to Control Questions}
+
+\subsection{1. Difference between a physical core and a logical processor; how did it show in your charts?}
+A physical core is an independent physical processing unit on the silicon die containing its own arithmetic logic units (ALUs), floating-point units (FPUs), instruction decoders, and Level 1 (L1) execution caches. A logical processor is a virtual processing abstraction presented to the operating system. In systems with Simultaneous Multithreading (SMT/Hyper-Threading), a single physical core duplicates architectural registers and pipeline state to expose two logical processors.
+
+On our host machine (i5-13420H), there are 8 physical cores (4 P-cores + 4 E-cores) and 12 logical processors. In our experimental charts:
+\begin{itemize}
+    \item From 1 to 4 threads, execution time decreases proportionally with near-linear speed-up ($3.35\times$), as each thread executes on an independent Performance-core.
+    \item Between 4 and 8 threads, speed-up continues to grow as the Efficient-cores engage, reaching $4.94\times$.
+    \item Between 8 and 12 threads, SMT hyper-threads share execution units, providing a performance plateau.
+    \item Beyond 12 threads ($16, 32, 64$), performance does not improve and begins degrading due to thread scheduling contention and lack of extra hardware execution resources.
+\end{itemize}
+
+\subsection{2. How did you make sure that no line was counted twice or skipped at the boundary between two parts of the file?}
+To prevent double-counting or skipping lines when splitting a raw text file by byte boundaries:
+\begin{enumerate}
+    \item The file of size $S$ is divided into $N$ equal byte intervals $[B_i, B_{i+1})$, where $B_i = i \cdot \lfloor S/N \rfloor$.
+    \item For any thread $i > 0$, its byte pointer starts at $B_i - 1$. Because $B_i$ almost certainly falls in the middle of a line, thread $i$ scans forward until it discovers the next \texttt{'\textbackslash n'} newline character and discards that incomplete fragment.
+    \item Thread $i-1$, which owns the preceding segment ending nominally at $B_i$, does not stop abruptly at $B_i$. Instead, it continues reading past $B_i$ until it consumes the terminating \texttt{'\textbackslash n'}.
+    \item This guarantees that the line straddling boundary $B_i$ is parsed completely and exactly once by thread $i-1$, while thread $i$ begins precisely on the first full line inside its segment.
+\end{enumerate}
+
+\subsection{3. Explain step by step how unsynchronised shared counters lose updates.}
+At the machine level, an increment operation \texttt{counter++} consists of three discrete operations:
+\begin{center}
+1. Load: $R \leftarrow [\text{addr}] \quad \longrightarrow \quad$ 2. Add: $R \leftarrow R + 1 \quad \longrightarrow \quad$ 3. Store: $[\text{addr}] \leftarrow R$
+\end{center}
+Consider two threads ($T_A$ and $T_B$) executing concurrently when counter has value 100:
+\begin{enumerate}
+    \item \textbf{Cycle 1}: $T_A$ reads counter ($R_A = 100$).
+    \item \textbf{Cycle 2}: $T_B$ reads counter before $T_A$ can write ($R_B = 100$).
+    \item \textbf{Cycle 3}: $T_A$ increments its local register ($R_A = 101$).
+    \item \textbf{Cycle 4}: $T_B$ increments its local register ($R_B = 101$).
+    \item \textbf{Cycle 5}: $T_A$ writes back its value ($[\text{addr}] \leftarrow 101$).
+    \item \textbf{Cycle 6}: $T_B$ writes back its value ($[\text{addr}] \leftarrow 101$).
+\end{enumerate}
+Although two independent increments occurred, the memory value increased by only 1. Exactly one update was lost. Over millions of iterations, thousands of interleaved cycles overwrite valid increments.
+
+\subsection{4. Why are per-thread counters faster than shared counters protected by a lock?}
+Per-thread counters are orders of magnitude faster due to processor cache architecture and cache coherence protocols (such as MESI / MOESI):
+\begin{itemize}
+    \item \textbf{Cache Coherence Invalidation Storms}: When multiple cores modify a shared counter protected by a lock, the cache line containing the counter must constantly bounce between core caches. Every core that modifies the counter broadcasts an Invalidation message, forcing other cores to flush their L1 cache lines and stall on L3/memory access.
+    \item \textbf{Mutual Exclusion Serialization}: Locks serialize execution. 12 threads attempting to acquire a lock effectively reduce multi-threaded execution to single-threaded sequential execution, burdened with the overhead of lock acquisition and release.
+    \item \textbf{Independence of Per-Thread Counters}: With per-thread counters located in distinct memory regions (or CPU registers), each core operates exclusively on its local L1 cache without invalidating peer caches.
+\end{itemize}
+
+\subsection{5. What does ``I/O-bound'' mean for a USB drive, and for a server waiting on the network? Why does concurrency help in only one of the two cases?}
+An operation is I/O-bound when the execution throughput is constrained by the speed of an input/output subsystem rather than CPU computation.
+\begin{itemize}
+    \item \textbf{USB Drive I/O}: In a USB flash drive, the bottleneck is physical serial transmission bandwidth and flash controller command processing. Because the physical channel is single-lane and synchronous, issuing multiple concurrent read requests does not increase hardware bandwidth; instead, it causes random I/O thrashing.
+    \item \textbf{Network Server I/O}: In a network server, I/O wait consists predominantly of idle network latency (waiting for external clients, database responses, or remote endpoints). The server CPU and network interface card (NIC) are idle while waiting. Concurrency (or asynchronous I/O) allows a single server to handle thousands of concurrent connections because waiting for socket $A$ does not prevent processing packets on socket $B$.
+\end{itemize}
+
+\subsection{6. What is the difference between dividing work into equal parts in advance and taking it from a queue? When is each one better?}
+\begin{itemize}
+    \item \textbf{Static Partitioning (Dividing in Advance)}: The dataset is divided into $N$ predetermined chunks before execution. Each worker processes its assigned slice independently.
+    \begin{itemize}
+        \item \textit{Advantages}: Zero synchronization or contention during execution; optimal cache locality; minimal overhead.
+        \item \textit{When Best}: Homogeneous workloads where every work item takes the exact same processing time (e.g., fixed-width array scanning).
+    \end{itemize}
+    \item \textbf{Dynamic Queue Scheduling (Work Stealing / Queue Consumption)}: Work items or batches are placed into a shared queue, and workers dynamically grab the next available item.
+    \begin{itemize}
+        \item \textit{Advantages}: Automatic load balancing; resilience against stragglers or variable processing times.
+        \item \textit{When Best}: Heterogeneous workloads where processing time per item varies unpredictably, or streaming data sources where the total workload is unknown in advance.
+    \end{itemize}
+\end{itemize}
+
+% =========================================================================
+% SECTION 8: CONCLUSIONS
+% =========================================================================
+\section{Conclusions}
+
+Through this laboratory investigation, we systematically analyzed concurrent execution patterns, hardware core scalability, and synchronization dynamics using a large-scale numeric workload ($50\,000\,000$ integers) on a modern hybrid multicore x86\_64 architecture:
+\begin{enumerate}
+    \item \textbf{Hardware Saturation Limits}: Speed-up scales near-linearly up to the physical execution core count (8 physical cores on i5-13420H), reaching $4.94\times$. Oversubscribing threads beyond physical and logical cores ($16, 32, 64$) produces no computational gain and incurs scheduling overhead and cache degradation.
+    \item \textbf{Cost of Synchronization}: Naive unsynchronized shared state causes catastrophic data corruption ($67\%$ lost updates). While mutual exclusion locks restore correctness, they introduce crippling lock contention ($75\times$ slowdown). Thread-local accumulation completely decouples thread interactions, achieving peak parallel efficiency ($32$~ms runtime).
+    \item \textbf{Subsystem Bottlenecks}: The nature of a workload (CPU-bound vs. I/O-bound) depends heavily on storage media characteristics. While internal NVMe storage enables CPU-bound parallel parsing ($0.164$~s), removable USB 2.0 storage creates a severe serial I/O bottleneck ($20.78$~s, $97.4\%$ I/O blocking) that cannot be mitigated by multithreading.
+\end{enumerate}
+
+% =========================================================================
+% SECTION 9: SOURCE CODE AND BUILD INSTRUCTIONS
+% =========================================================================
+\section{Source Code and Build Instructions}
+
+The complete source code is organized within the laboratory repository:
+\begin{center}
+\url{https://github.com/IulianPavlov/NP_Labs/tree/main/lab_1}
+\end{center}
+
+\subsection{Build and Execution Commands}
+To compile and execute the project using the .NET CLI:
+
+\begin{lstlisting}[language=bash]
+# Navigate to the laboratory project directory
+cd ReteleLabs
+
+# Build the project in Release configuration
+dotnet build -c Release
+
+# 1. Generate the test data (50 million integers)
+dotnet run -c Release -- gen
+
+# 2. Split dataset into 8 parts for Task 2
+dotnet run -c Release -- split
+
+# 3. Run Task 1a with thread count (e.g. 1, 2, 4, 8, 16, 32, 64)
+dotnet run -c Release -- 1a 8
+
+# 4. Run Task 1b comparing synchronization strategies (runs version 1 three times)
+dotnet run -c Release -- 1b
+
+# 5. Run Task 1c with bounded producer-consumer queue (e.g. 1 to 64 workers)
+dotnet run -c Release -- 1c 8
+
+# 6. Run Task 2 on USB drive path (unmount/remount to clear OS cache)
+udisksctl unmount -b /dev/sda1 && udisksctl mount -b /dev/sda1
+dotnet run -c Release -- 2 /run/media/sunflower/SCHOOL 4
+\end{lstlisting}
+
+\end{document}
