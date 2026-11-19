@@ -1,0 +1,708 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.5cm,headheight=14.5pt]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath,amssymb}
+\usepackage{fancyhdr}
+\usepackage{hyperref}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{float}
+\usepackage{subcaption}
+\usepackage{microtype}
+\usepackage{tikz}
+\usetikzlibrary{shapes,arrows.meta,positioning,fit,backgrounds}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=black,
+    citecolor=black,
+    filecolor=black,
+    urlcolor=blue,
+    pdftitle={Laboratory Work No. 2: A Coffee Shop Server},
+    pdfauthor={Iulian Pavlov}
+}
+
+% Running header and footer
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{Laboratory Work No. 2 --- Network Programming}
+\rhead{Iulian Pavlov}
+\cfoot{\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\footrulewidth}{0pt}
+
+% Code listing configuration
+\definecolor{codebg}{RGB}{250, 250, 250}
+\definecolor{commentgreen}{RGB}{46, 139, 87}
+\definecolor{keywordblue}{RGB}{0, 70, 180}
+\definecolor{stringred}{RGB}{180, 50, 50}
+
+\lstset{
+    backgroundcolor=\color{codebg},
+    basicstyle=\ttfamily\footnotesize,
+    breaklines=true,
+    frame=single,
+    rulecolor=\color{lightgray},
+    commentstyle=\color{commentgreen}\itshape,
+    keywordstyle=\bfseries\color{keywordblue},
+    stringstyle=\color{stringred},
+    showstringspaces=false,
+    tabsize=2
+}
+
+\begin{document}
+
+% =========================================================================
+% TITLE PAGE
+% =========================================================================
+\begin{titlepage}
+\begin{center}
+    \vspace*{0.5cm}
+    {\Large \textbf{TECHNICAL UNIVERSITY OF MOLDOVA}}\\[0.2cm]
+    {\large Faculty of Computers, Informatics and Microelectronics}\\[0.15cm]
+    {\large Department of Software Engineering and Automatics}\\[1.5cm]
+
+    \includegraphics[width=4.5cm]{figures/utm_logo.png}\\[1.8cm]
+
+    {\LARGE \textbf{LABORATORY WORK NO. 2}}\\[0.4cm]
+    {\Large \textbf{A Coffee Shop Server: Direct TCP Sockets,}}\\[0.2cm]
+    {\Large \textbf{Producer-Consumer Architecture, Shared State,}}\\[0.2cm]
+    {\Large \textbf{and Fault-Tolerant Concurrency}}\\[0.5cm]
+    {\large Course: Network Programming}\\[3.0cm]
+
+    \begin{minipage}{0.48\textwidth}
+        \textbf{Author:}\\
+        Iulian \textsc{Pavlov}\\
+        Student of group: FAF-241
+    \end{minipage}
+    \hfill
+    \begin{minipage}{0.48\textwidth}
+        \begin{flushright}
+            \textbf{Verified by:}\\
+            Lecturer / Supervisor\\
+            Ernest \textsc{B\^{\i}tca}
+        \end{flushright}
+    \end{minipage}
+
+    \vfill
+    {\large Chi\c{s}in\u{a}u --- 2026}
+\end{center}
+\end{titlepage}
+
+% =========================================================================
+% TABLE OF CONTENTS
+% =========================================================================
+\newpage
+\pagenumbering{arabic}
+\setcounter{page}{1}
+
+\tableofcontents
+\newpage
+
+% =========================================================================
+% CHAPTER 1: INTRODUCTION
+% =========================================================================
+\section{Introduction and Objectives}
+
+\subsection{Laboratory Work Context}
+The fundamental objective of this laboratory work is to construct a production-ready, concurrent coffee shop server utilizing the **low-level TCP socket API directly**. In distributed systems and network programming, developers frequently rely on high-level application layer protocols (HTTP, gRPC, WebSocket) or runtime wrappers that abstract the nuances of transport-layer networking. While convenient, such abstractions obscure the critical realities of TCP: byte-stream semantics, packet fragmentation, connection multiplexing, kernel buffers, and non-blocking asynchronous state machines.
+
+In strict adherence to the laboratory specification, all high-level framework wrappers---including C\#'s \texttt{TcpListener}, \texttt{TcpClient}, and \texttt{NetworkStream}, as well as HTTP/WebSocket messaging libraries---are strictly avoided. The entire system is implemented directly against \texttt{System.Net.Sockets.Socket}.
+
+\subsection{System Roles and Specification Requirements}
+The application coordinates three core roles:
+\begin{enumerate}
+    \item \textbf{The Server:} Manages a persistent inventory of three distinct products (\textit{coffee}, \textit{tea}, \textit{croissant}), accepts concurrent client orders, schedules order preparation across a fixed pool of worker threads, and dispatches unsolicited alerts.
+    \item \textbf{The Client:} An interactive console interface capable of querying the stock menu, placing multi-item orders, receiving immediate order confirmations, and processing asynchronous notifications when orders finish preparation.
+    \item \textbf{The Provider:} An external supply actor capable of delivering product batches to replenish server inventory and receiving automated low-stock warnings whenever any product inventory drops below a threshold of 5 units.
+\end{enumerate}
+
+\begin{table}[H]
+\centering
+\caption{Product Catalog and Preparation Parameters}
+\label{tab:products}
+\begin{tabular}{lcc}
+\toprule
+\textbf{Product Name} & \textbf{Preparation Time (seconds)} & \textbf{Initial Stock Range} \\
+\midrule
+Coffee (\texttt{coffee}) & 4 s & $[10, 50]$ units \\
+Tea (\texttt{tea}) & 3 s & $[10, 50]$ units \\
+Croissant (\texttt{croissant}) & 2 s & $[10, 50]$ units \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The total preparation time $T_{\text{prep}}$ for an order comprising $n$ item types with quantities $q_i$ and item preparation durations $t_i$ is computed deterministically as:
+\begin{equation}
+T_{\text{prep}} = \sum_{i=1}^{n} (q_i \cdot t_i)
+\end{equation}
+For example, an order requesting 2 croissants ($2 \times 2 = 4$\,s), 1 tea ($1 \times 3 = 3$\,s), and 1 coffee ($1 \times 4 = 4$\,s) requires exactly $4 + 3 + 4 = 11$ seconds of simulated preparation time.
+
+\newpage
+% =========================================================================
+% CHAPTER 2: PROTOCOL DESIGN AND MESSAGE FRAMING
+% =========================================================================
+\section{Protocol Specification and Message Framing}
+
+\subsection{The Byte-Stream Challenge: TCP Fragmentation and Packing}
+The Transmission Control Protocol (TCP) is fundamentally a **connection-oriented byte-stream protocol**. It does not preserve application-layer message boundaries (datagrams). When an application transmits data over a TCP socket via \texttt{SendAsync}, the operating system kernel's TCP stack segments the byte array based on the Maximum Segment Size (MSS), path MTU, and congestion/sliding window constraints. Furthermore, algorithms such as Nagle's algorithm coalesce small consecutive writes into a single physical Ethernet segment to maximize network utilization.
+
+Consequently, receiving data via \texttt{ReceiveAsync} yields two common phenomena:
+\begin{itemize}
+    \item \textbf{Fragmentation (Split Reads):} A single logical message sent by the sender arrives split across multiple successive \texttt{ReceiveAsync} invocations.
+    \item \textbf{Coalescing / Packing (Sticky Packets):} Multiple distinct logical messages sent in rapid succession are merged and delivered together in a single \texttt{ReceiveAsync} buffer.
+\end{itemize}
+
+\subsection{Framing Strategy: Newline-Delimited UTF-8 JSON}
+To resolve frame delineation without requiring complex binary header parsers, we implement a **newline-delimited (`\textbackslash n`) framing protocol** encapsulating JSON envelopes. 
+
+Every packet transmitted across the socket adheres to the schema:
+\begin{equation}
+\text{Wire Frame} = \text{SerializeJSON}(\text{Envelope}) \,\|\, \mathtt{'\backslash n'}
+\end{equation}
+The envelope structure utilizes compact JSON keys:
+\begin{lstlisting}[language=csh, caption={Network Message Envelope Definition}]
+public class NetworkMessage
+{
+    [JsonProperty("t")]
+    public string Type { get; set; } = string.Empty;
+
+    [JsonProperty("p")]
+    public JToken? Payload { get; set; }
+}
+\end{lstlisting}
+
+\begin{table}[H]
+\centering
+\caption{Protocol Message Types and Operational Roles}
+\label{tab:protocol}
+\begin{tabular}{lll}
+\toprule
+\textbf{Message Type (\texttt{t})} & \textbf{Direction} & \textbf{Description / Purpose} \\
+\midrule
+\texttt{MENU\_REQ} & Client $\rightarrow$ Server & Request current product catalog and stock levels \\
+\texttt{MENU\_RES} & Server $\rightarrow$ Client & Returns snapshot dictionary of available items \\
+\texttt{ORDER\_REQ} & Client $\rightarrow$ Server & Submits dictionary of requested items and quantities \\
+\texttt{ORDER\_RES} & Server $\rightarrow$ Client & Immediate acceptance (\texttt{orderId}, $T_{\text{prep}}$) or refusal \\
+\texttt{ORDER\_READY} & Server $\rightarrow$ Client & Asynchronous push notification when order is prepared \\
+\texttt{REGISTER\_PROVIDER} & Provider $\rightarrow$ Server & Handshake identifying connection as authorized provider \\
+\texttt{LOW\_STOCK\_ALERT} & Server $\rightarrow$ Provider & Unsolicited push alert when any item stock drops $< 5$ \\
+\texttt{PROVIDER\_DELIVERY} & Provider $\rightarrow$ Server & Supplies restock shipment of products to inventory \\
+\texttt{DELIVERY\_RES} & Server $\rightarrow$ Provider & Acknowledges delivery with updated inventory state \\
+\texttt{ERROR} & Server $\rightarrow$ Peer & Structured error code and diagnostic description \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Framing Implementation: \texttt{MessageFramer}}
+The \texttt{MessageFramer} class manages byte buffering, line parsing, and serialized socket transport:
+\begin{lstlisting}[language=csh, caption={Core Frame Extraction Loop in MessageFramer}]
+public async Task<NetworkMessage?> ReceiveMessageAsync(CancellationToken cancellationToken = default)
+{
+    while (true)
+    {
+        int newlineIndex = FindNewlineIndex();
+        if (newlineIndex != -1)
+        {
+            string rawFrame = _receiveBuffer.ToString(0, newlineIndex).TrimEnd('\r');
+            _receiveBuffer.Remove(0, newlineIndex + 1);
+
+            if (string.IsNullOrWhiteSpace(rawFrame)) continue;
+
+            try
+            {
+                var message = JsonConvert.DeserializeObject<NetworkMessage>(rawFrame);
+                if (message != null) return message;
+            }
+            catch (Exception ex) when (ex is JsonReaderException or JsonSerializationException)
+            {
+                var err = NetworkMessage.Create(MessageTypes.Error, new ErrorMessage {
+                    Code = "MALFORMED_JSON", Message = ex.Message
+                });
+                await SendMessageAsync(err, cancellationToken);
+                continue;
+            }
+        }
+
+        if (_receiveBuffer.Length > ProtocolConstants.MaxFrameLength)
+        {
+            _receiveBuffer.Clear();
+            var err = NetworkMessage.Create(MessageTypes.Error, new ErrorMessage {
+                Code = "FRAME_TOO_LARGE", Message = "Frame exceeded 64KB limit."
+            });
+            await SendMessageAsync(err, cancellationToken);
+            continue;
+        }
+
+        int bytesRead = await _socket.ReceiveAsync(new ArraySegment<byte>(_byteBuffer), SocketFlags.None, cancellationToken);
+        if (bytesRead == 0) return null; // Graceful TCP FIN received
+
+        _receiveBuffer.Append(Encoding.UTF8.GetString(_byteBuffer, 0, bytesRead));
+    }
+}
+\end{lstlisting}
+
+\subsection{Socket Thread Safety: Full-Duplex vs Concurrent Writes}
+A common misconception in socket programming is that sockets are inherently non-thread-safe. In reality, a TCP socket is **full-duplex**: the operating system maintains distinct, isolated kernel buffers for sending and receiving. Consequently, one thread may execute a \texttt{ReceiveAsync} operation while another thread concurrently executes a \texttt{SendAsync} operation without collision.
+
+However, **concurrent write operations** (\texttt{SendAsync}) from multiple threads on the same socket are dangerous. If a worker thread transmits an \texttt{ORDER\_READY} notification at the exact millisecond the client request thread replies with a \texttt{MENU\_RES}, the outgoing byte streams would interleave, destroying frame boundaries. To guarantee atomic frame transmission, \texttt{MessageFramer} encapsulates every \texttt{SendAsync} invocation within a \texttt{SemaphoreSlim(1, 1)} mutual exclusion lock.
+
+\newpage
+% =========================================================================
+% CHAPTER 3: SYSTEM ARCHITECTURE AND CONCURRENCY
+% =========================================================================
+\section{Server Architecture and Concurrency Model}
+
+\subsection{High-Level Architectural Overview}
+The server architecture follows a staged, modular design decoupling network I/O from compute-intensive or simulated order processing:
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+    node distance=1.2cm and 1.5cm,
+    box/.style={rectangle, draw=black, thick, fill=blue!8, text width=3.2cm, align=center, minimum height=1.0cm, rounded corners=2pt},
+    queuebox/.style={rectangle, draw=orange!80!black, thick, fill=orange!12, text width=3.8cm, align=center, minimum height=1.0cm, rounded corners=2pt},
+    workerbox/.style={rectangle, draw=green!60!black, thick, fill=green!10, text width=2.8cm, align=center, minimum height=0.9cm, rounded corners=2pt},
+    invbox/.style={cylinder, draw=red!80!black, thick, fill=red!10, text width=2.8cm, align=center, minimum height=1.3cm, shape aspect=0.25},
+    arrow/.style={-{Stealth[scale=1.0]}, thick}
+]
+
+    % Nodes
+    \node[box] (listener) {\textbf{Listening Socket}\\ \texttt{IPEndPoint(Any, 5050)}};
+    \node[box, right=of listener] (handler) {\textbf{Connection Handler}\\ Session per Client (\texttt{Task.Run})};
+    \node[queuebox, below=of handler] (queue) {\textbf{Order FIFO Queue}\\ \texttt{BlockingCollection<OrderJob>}};
+    \node[invbox, right=of handler] (inventory) {\textbf{Shared Inventory}\\ \texttt{lock(\_lock)}\\ Stock \& JSON Disk};
+    
+    \node[workerbox, below left=1.2cm and -0.8cm of queue] (w1) {\textbf{Worker 1}\\ CPU Core 1};
+    \node[workerbox, below=1.2cm of queue] (w2) {\textbf{Worker 2}\\ CPU Core 2};
+    \node[workerbox, below right=1.2cm and -0.8cm of queue] (wn) {\textbf{Worker $N$}\\ CPU Core $N$};
+
+    % Connections
+    \draw[arrow] (listener) -- node[above, font=\footnotesize] {\texttt{accept()}} (handler);
+    \draw[arrow] (handler) -- node[above, font=\footnotesize] {Validate / Deduct} (inventory);
+    \draw[arrow] (handler) -- node[right, font=\footnotesize] {Enqueue Job} (queue);
+    \draw[arrow] (queue) -- (w1);
+    \draw[arrow] (queue) -- (w2);
+    \draw[arrow] (queue) -- (wn);
+    \draw[arrow, dashed] (w1.east) to[bend right=25] node[below, font=\scriptsize] {Refund on cancel} (inventory.south);
+
+\end{tikzpicture}
+\caption{System Architecture: Producer-Consumer Pipeline and Concurrency Topology}
+\label{fig:architecture}
+\end{figure}
+
+\subsection{Producer-Consumer Architecture}
+The preparation pipeline implements the classic **Producer-Consumer pattern**:
+\begin{itemize}
+    \item \textbf{Producers:} Client connection handler threads. Upon receiving a valid \texttt{ORDER\_REQ}, the handler atomically validates and reserves the required items from inventory, constructs an \texttt{OrderJob}, and enqueues it via \texttt{\_orderQueue.Add(orderJob)}.
+    \item \textbf{Buffer/Queue:} A thread-safe, unbounded FIFO queue implemented using .NET's \texttt{System.Collections.Concurrent.BlockingCollection<OrderJob>}. It provides lock-free synchronization and blocking consumption primitives.
+    \item \textbf{Consumers:} A dedicated pool of worker threads. Each worker consumes jobs via \texttt{\_orderQueue.Take()}, executing order preparation without blocking client I/O.
+\end{itemize}
+
+\subsection{Worker Pool Sizing: Processor Core Optimization}
+The server spawns exactly $N = \texttt{Environment.ProcessorCount}$ worker loops upon startup:
+\begin{lstlisting}[language=csh]
+int workerCount = Environment.ProcessorCount;
+for (int i = 1; i <= workerCount; i++)
+{
+    int workerId = i;
+    _ = Task.Run(() => WorkerLoopAsync(workerId, serverCts.Token));
+}
+\end{lstlisting}
+In traditional computational workloads, allocating one thread per logical CPU core eliminates unnecessary CPU context switching and CPU cache thrashing. In our simulated environment, workers await \texttt{Task.Delay}. Because \texttt{Task.Delay} relies on the operating system timer wheel without pinning active OS kernel execution threads, the resource footprint remains exceptionally lightweight.
+
+\newpage
+% =========================================================================
+% CHAPTER 4: SHARED STATE AND CONCURRENCY ANALYSIS
+% =========================================================================
+\section{Shared State and Concurrency Control}
+
+\subsection{Shared Data Structures}
+The server maintains four principal categories of shared state accessed across concurrent threads:
+\begin{enumerate}
+    \item \textbf{Product Inventory Dictionary (\texttt{\_stock}):} Key-value pairs tracking available quantities of coffee, tea, and croissant.
+    \item \textbf{Order Identifier Counter (\texttt{\_lastOrderId}):} Monotonically increasing sequential integer identifying orders globally.
+    \item \textbf{Order Queue (\texttt{\_orderQueue}):} Inter-thread buffer linking connection handlers to worker threads.
+    \item \textbf{Active Client Sessions (\texttt{\_activeSessions}):} Concurrent mapping of active remote endpoints to session descriptors.
+\end{enumerate}
+
+\subsection{Atomic Check-and-Deduct Pattern}
+The critical section governing stock management must guarantee that an order requesting multiple items either succeeds entirely or fails without partial state alterations. We implement an atomic two-pass transaction guarded by \texttt{lock (\_lock)}:
+
+\begin{lstlisting}[language=csh, caption={Atomic Check-and-Deduct in Inventory.cs}]
+public bool TryDeduct(Dictionary<string, int> order, out Dictionary<string, int> remainingStock, out string errorMessage)
+{
+    lock (_lock)
+    {
+        remainingStock = new Dictionary<string, int>(_stock, StringComparer.OrdinalIgnoreCase);
+
+        // Pass 1: Validation of all items and quantities
+        foreach (var (product, quantity) in order)
+        {
+            if (quantity <= 0) {
+                errorMessage = $"Invalid quantity '{quantity}' for '{product}'.";
+                return false;
+            }
+            if (!_stock.TryGetValue(product, out int available) || available < quantity) {
+                errorMessage = $"Insufficient stock for '{product}'.";
+                return false;
+            }
+        }
+
+        // Pass 2: Atomic state mutation
+        foreach (var (product, quantity) in order) {
+            _stock[product] -= quantity;
+        }
+
+        SaveToFileUnsafe(); // Persistence to disk
+        remainingStock = new Dictionary<string, int>(_stock, StringComparer.OrdinalIgnoreCase);
+        errorMessage = string.Empty;
+        return true;
+    }
+}
+\end{lstlisting}
+
+\subsection{Race Condition Breakdown: The Last Croissant Battle}
+To illustrate the necessity of mutual exclusion, consider two clients attempting to purchase the last remaining croissant ($\text{Stock} = 1$) simultaneously without locking:
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+    node distance=0.8cm,
+    timeline/.style={draw=black!70, thick, -{Stealth[scale=1.0]}},
+    eventA/.style={rectangle, draw=blue!80!black, fill=blue!10, text width=6.0cm, align=left, font=\footnotesize, rounded corners=2pt},
+    eventB/.style={rectangle, draw=red!80!black, fill=red!10, text width=6.0cm, align=left, font=\footnotesize, rounded corners=2pt}
+]
+    % Timelines
+    \draw[timeline] (0,0) -- (0,-6.5) node[below] {\textbf{Thread A (Client 1)}};
+    \draw[timeline] (7.5,0) -- (7.5,-6.5) node[below] {\textbf{Thread B (Client 2)}};
+    \node[draw, fill=yellow!20, rounded corners=2pt] at (3.75, 0.4) {\textbf{Initial State: Croissants = 1}};
+
+    % Step 1
+    \node[eventA] at (0,-1.0) {\textbf{T1: Read Stock}\\ Reads \texttt{Croissants = 1}. Check: $1 \ge 1 \implies \mathbf{True}$};
+    
+    % Step 2
+    \node[eventB] at (7.5,-2.2) {\textbf{T2: Context Switch to Thread B}\\ Reads \texttt{Croissants = 1}. Check: $1 \ge 1 \implies \mathbf{True}$};
+    
+    % Step 3
+    \node[eventB] at (7.5,-3.4) {\textbf{T3: Deduct \& Accept}\\ $\text{Stock} \leftarrow 1 - 1 = 0$. Accepts Order!};
+    
+    % Step 4
+    \node[eventA] at (0,-4.6) {\textbf{T4: Thread A Resumes}\\ Continues past check: $\text{Stock} \leftarrow 0 - 1 = \mathbf{-1}$. Accepts Order!};
+
+    % Conclusion
+    \node[draw=red!80, fill=red!15, text width=12.0cm, align=center, thick] at (3.75, -5.9) {
+        \textbf{Catastrophic Failure: Double Allocation and Negative Stock!}\\
+        Both clients were issued confirmation; physical inventory violated ($-1$).
+    };
+\end{tikzpicture}
+\caption{Step-by-Step Race Condition Trace Without Synchronization}
+\label{fig:race_condition}
+\end{figure}
+
+With our atomic locking implementation, Thread B is blocked at the entry of \texttt{lock (\_lock)} until Thread A completes both validation and subtraction. When Thread B enters, it reads $\text{Stock} = 0$, the check fails, and Client 2 receives an immediate refusal message.
+
+\newpage
+% =========================================================================
+% CHAPTER 5: PROVIDER INTEGRATION AND UNSOLICITED ALERTS
+% =========================================================================
+\section{Provider Role and Low-Stock Alerting}
+
+\subsection{Provider Handshake and Security Authorization}
+The provider connects over raw TCP identically to a client. However, immediately after socket connection, it transmits a \texttt{REGISTER\_PROVIDER} handshake. The server records the socket reference in \texttt{\_providerFramer} and marks \texttt{session.IsProvider = true}. 
+
+Any client attempting to execute \texttt{PROVIDER\_DELIVERY} without having completed provider registration is rejected with an \texttt{UNAUTHORIZED} error frame, preventing regular clients from manipulating shop inventory.
+
+\subsection{Unsolicited Push Alert Mechanism}
+Unlike request-response polling architectures, the coffee shop server features an **event-driven push notification subsystem**:
+\begin{enumerate}
+    \item When an order deduction completes, the client handler executes \texttt{CheckAndAlertLowStockAsync()}.
+    \item The inventory is inspected for any product with quantity $< 5$.
+    \item If low-stock items exist and a provider is registered, an unsolicited \texttt{LOW\_STOCK\_ALERT} message is dispatched immediately across the provider's socket.
+    \item \textbf{Offline Provider Queuing:} If the provider is offline when an item drops below 5, the alert condition is preserved. The moment the provider connects and registers, the server evaluates current stock and pushes the pending alert immediately during registration.
+\end{enumerate}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+    node distance=1.5cm,
+    font=\footnotesize,
+    arrow/.style={-{Stealth[scale=0.9]}, thick}
+]
+    % Lifelines
+    \node (client) at (0,0) {\textbf{Client}};
+    \node (server) at (5,0) {\textbf{Server}};
+    \node (provider) at (10,0) {\textbf{Provider}};
+
+    \draw[thick] (client) -- (0,-5.5);
+    \draw[thick] (server) -- (5,-5.5);
+    \draw[thick] (provider) -- (10,-5.5);
+
+    % Interactions
+    \draw[arrow] (0,-1.0) -- node[above] {\texttt{ORDER\_REQ} (Takes coffee to 3)} (5,-1.0);
+    \draw[arrow] (5,-1.6) -- node[above] {\texttt{ORDER\_RES} (Order \#1 Accepted)} (0,-1.6);
+    
+    \draw[arrow, red!80!black] (5,-2.2) -- node[above, red!80!black] {\textbf{\texttt{LOW\_STOCK\_ALERT}} (Coffee: 3 units)} (10,-2.2);
+    
+    \draw[arrow, blue!80!black] (10,-3.4) -- node[above, blue!80!black] {\texttt{PROVIDER\_DELIVERY} (Coffee: +25 units)} (5,-3.4);
+    \draw[arrow] (5,-4.0) -- node[above] {\texttt{DELIVERY\_RES} (Stock: 28 units)} (10,-4.0);
+    
+    \draw[arrow, dashed] (5,-5.0) -- node[above] {\texttt{ORDER\_READY} (BEEP! Order \#1 ready)} (0,-5.0);
+
+\end{tikzpicture}
+\caption{Sequence Diagram: Low-Stock Alerting and Restock Replenishment}
+\label{fig:provider_seq}
+\end{figure}
+
+\newpage
+% =========================================================================
+% CHAPTER 6: FAULT TOLERANCE AND LIFECYCLE RECOVERY
+% =========================================================================
+\section{Fault Tolerance and Error Recovery}
+
+\subsection{Detection of Client Disappearance}
+Network applications must handle abrupt peer termination gracefully. The server differentiates two classes of peer disappearance:
+\begin{itemize}
+    \item \textbf{Clean TCP Termination (FIN):} When a process closes its socket cleanly, the TCP stack exchanges FIN/ACK segments. The server's \texttt{ReceiveAsync} returns \textbf{0 bytes read}.
+    \item \textbf{Abrupt Process Termination / Reset (RST):} When a process is killed or crashes, the OS sends a TCP RST packet. The server's \texttt{ReceiveAsync} throws a \texttt{SocketException} (\texttt{ECONNRESET}).
+\end{itemize}
+Both conditions are captured immediately in the server's per-connection reading loop.
+
+\subsection{Worker Cancellation and Inventory Rollback}
+When a client disappears, leaving active orders cooking or waiting in queue, the server must prevent inventory leakage and wasted worker resources:
+\begin{enumerate}
+    \item The client session triggers its master \texttt{CancellationTokenSource} (\texttt{SessionCts.Cancel()}).
+    \item \textbf{Queued Orders:} Orders still waiting in \texttt{\_orderQueue} have their tokens cancelled immediately. Their reserved items are returned to inventory via \texttt{Inventory.ReturnItems()} right away, enabling other clients to order them without delay.
+    \item \textbf{In-Flight Orders (Active Cooking):} The worker preparing the client's order is awaiting \texttt{Task.Delay(prepTime * 1000, job.JobCts.Token)}. The cancellation signal throws an \texttt{OperationCanceledException}. The worker catches the exception, terminates cooking immediately, calls \texttt{Inventory.ReturnItems()}, and moves to the next order in the queue.
+    \item \textbf{Lost Progress Guarantee:} In compliance with the specification, partially prepared items are discarded: the next client requesting those items waits for the full preparation duration.
+\end{enumerate}
+
+\begin{lstlisting}[language=csh, caption={Worker Interruption and Stock Restoration}]
+try
+{
+    // Simulate cooking with interruptible cancellation
+    await Task.Delay(job.PreparationTime * 1000, job.JobCts.Token);
+}
+catch (OperationCanceledException)
+{
+    // Client vanished while baristas were cooking!
+    job.Status = OrderStatus.Cancelled;
+    _inventory.ReturnItems(job.Items);
+    Log("ORDER_ABORTED", $"Order #{job.OrderId} cancelled mid-prep. Items refunded.");
+    continue;
+}
+\end{lstlisting}
+
+\subsection{Malformed Input and Defensive Boundaries}
+The server enforces strict defensive boundaries against hostile or corrupted traffic:
+\begin{itemize}
+    \item \textbf{Malformed JSON:} Corrupted JSON syntax is trapped by \texttt{JsonReaderException}; an error frame is returned without severing the connection.
+    \item \textbf{Frame Size Caps:} Incoming buffers exceeding 64 KB are purged immediately, returning a \texttt{FRAME\_TOO\_LARGE} error.
+    \item \textbf{Invalid Arguments:} Negative quantities or unregistered product identifiers are rejected during inventory validation without throwing runtime exceptions.
+\end{itemize}
+
+\newpage
+% =========================================================================
+% CHAPTER 7: EXPERIMENTAL RESULTS AND VERIFICATION
+% =========================================================================
+\section{Experimental Results and Verification}
+
+\subsection{Automated Test Suite Execution}
+To verify compliance across all four core tasks and bonus requirements, an automated scenario suite was developed and executed. All tests execute over live loopback TCP sockets.
+
+\begin{table}[H]
+\centering
+\caption{Automated Verification Suite Summary}
+\label{tab:results}
+\begin{tabular}{llcc}
+\toprule
+\textbf{Scenario} & \textbf{Core Capability Tested} & \textbf{Outcome} & \textbf{Pass Rate} \\
+\midrule
+\textbf{Task 1} & Menu query, immediate ack, order ready, stock refusal & PASSED & 100\% \\
+\textbf{Task 2} & 16 clients concurrent load, Last Croissant Battle & PASSED & 100\% \\
+\textbf{Task 3} & Provider handshake, alert push ($<5$), restock delivery & PASSED & 100\% \\
+\textbf{Task 4} & Client crash mid-prep, cancellation, 100\% stock refund & PASSED & 100\% \\
+\textbf{Bonus 1} & Stock persistence across server restart & PASSED & 100\% \\
+\textbf{Bonus 2} & Cross-language Python raw socket client interop & PASSED & 100\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Execution Logs: Task 2 Last Croissant Battle}
+Below is an excerpt from the execution log of the Last Croissant Battle, demonstrating thread-safe mutual exclusion:
+\begin{lstlisting}[basicstyle=\ttfamily\scriptsize]
+[17:38:24.648] [MENU_REQUEST] [127.0.0.1:35800] Served menu: coffee: 14, tea: 12, croissant: 8
+[Client #99] Draining 7 croissants to leave exactly 1 croissant in stock...
+[17:38:24.649] [ORDER_ACCEPTED] Order #17 accepted | Items: croissant: 7 | Remaining: croissant: 1
+Croissants left in stock right now: 1
+--> Releasing starting gate! Both clients fire order for last croissant simultaneously!
+[17:38:24.751] [ORDER_ACCEPTED] [127.0.0.1:35824] Order #18 accepted | Remaining: croissant: 0
+[17:38:24.751] [ORDER_PREPARING] [127.0.0.1:35824] [Worker 1] Started preparing Order #18 (2s)
+[17:38:24.751] [ORDER_REFUSED] [127.0.0.1:35816] Refused order (croissant: 1) - Insufficient stock: requested 1, only 0 left.
+Result Client A (101): Success=False, Msg=Insufficient stock for 'croissant': requested 1, but only 0 left.
+Result Client B (102): Success=True, Msg=Order #18 accepted! Estimated preparation time: 2s.
+Croissants remaining in stock after battle: 0
+[PASS] The Last Croissant Battle passed with 100% thread safety!
+\end{lstlisting}
+
+\subsection{Execution Logs: Task 4 Sudden Disconnection and Inventory Refund}
+The test verifies that an active order being cooked is aborted immediately upon client disconnect, and that 100\% of the products are returned to inventory:
+\begin{lstlisting}[basicstyle=\ttfamily\scriptsize]
+Baseline stock: Coffee=47, Croissant=50
+Vanishing client placing Order 1: 2 coffees (8s prep time)...
+[17:38:43.728] [ORDER_ACCEPTED] Order #1 accepted | Items: coffee: 2 | Remaining: coffee: 45
+[17:38:43.729] [ORDER_PREPARING] [Worker 8] Started preparing Order #1 (8s) | Items: coffee: 2
+Vanishing client placing Order 2: 3 croissants (placed in queue)...
+[17:38:43.735] [ORDER_ACCEPTED] Order #2 accepted | Items: croissant: 3 | Remaining: croissant: 47
+Waiting 1.5s while worker is actively cooking...
+[CRASH] SIMULATING SUDDEN CLIENT CRASH: Abruptly closing client socket!
+[17:38:45.247] [DISCONNECT] Client disconnected. Cancelled 2 active/queued order(s).
+[17:38:45.248] [ORDER_ABORTED] [Worker 8] Order #1 ABORTED mid-preparation. Items returned to stock.
+[17:38:45.249] [ORDER_ABORTED] [Worker 7] Order #2 ABORTED mid-preparation. Items returned to stock.
+Checking shop inventory after client disappearance...
+Inventory now: Coffee=47, Croissant=50
+[PASS] 100% of products from active and queued orders were successfully refunded to stock!
+\end{lstlisting}
+
+\newpage
+% =========================================================================
+% CHAPTER 8: ANSWERS TO DEFENSE QUESTIONS
+% =========================================================================
+\section{Answers to Defense Questions}
+
+\subsection{Task 1 Defense Questions}
+\paragraph{1. How does your code cut the received bytes into messages? What does it do when a message arrives in two pieces, or two messages arrive in one receive?}
+Our implementation utilizes newline-delimited framing ($\mathtt{'\backslash n'}$) encapsulated within the \texttt{MessageFramer} class.
+\begin{itemize}
+    \item \textbf{Fragmentation (Two Pieces):} Incoming bytes from \texttt{ReceiveAsync} are appended into an internal \texttt{StringBuilder} buffer. The parser scans for $\mathtt{'\backslash n'}$. If absent, the incomplete chunk remains buffered; subsequent \texttt{ReceiveAsync} calls append incoming chunks until $\mathtt{'\backslash n'}$ is discovered.
+    \item \textbf{Packing (Two Messages in One Receive):} When $\mathtt{'\backslash n'}$ is detected, the parser slices the buffer from index 0 to the newline position, removes that range from the accumulator, and parses the extracted frame. A \texttt{while} loop immediately re-checks the remaining buffer for another newline before making any additional socket reads, processing all packed frames in FIFO order.
+\end{itemize}
+
+\paragraph{2. Why does the server answer at once, and tell the client later that the order is ready? What would the client see otherwise?}
+The server answers immediately to decouple **transaction commitment** from **simulated physical execution**. By returning \texttt{ORDER\_RES} right away, the client receives authoritative confirmation that stock was reserved, learns its assigned \texttt{OrderId}, and receives the expected duration. 
+If the server waited until preparation completed before answering:
+\begin{enumerate}
+    \item The client would experience a completely frozen connection for the entire cooking duration (e.g., 20+ seconds).
+    \item The client could not submit queries (such as checking the menu) or order additional products while waiting.
+    \item Transport-layer timeouts might prematurely drop the connection.
+\end{enumerate}
+
+\subsection{Task 2 Defense Questions}
+\paragraph{1. Which data is shared between threads in your server, and how is each of them protected?}
+\begin{itemize}
+    \item \textbf{Inventory Stock Dictionary (\texttt{\_stock}):} Protected via \texttt{lock (\_lock)} across all deduction, addition, and refund operations.
+    \item \textbf{Order Queue (\texttt{\_orderQueue}):} Protected by .NET's concurrent collection \texttt{BlockingCollection<OrderJob>}.
+    \item \textbf{Order Identifier Counter (\texttt{\_lastOrderId}):} Protected using atomic hardware-level primitives via \texttt{Interlocked.Increment}.
+    \item \textbf{Socket Send Channel:} Protected by \texttt{SemaphoreSlim(1, 1)} in \texttt{MessageFramer} to serialize concurrent writes from client handlers and workers.
+\end{itemize}
+
+\paragraph{2. Two clients order the last croissant at the same moment. Show, step by step, what could go wrong without your protection.}
+See Figure~\ref{fig:race_condition} on Page~\pageref{fig:race_condition} for the comprehensive step-by-step breakdown. Without synchronization, Thread A and Thread B both read $\text{Stock} = 1$ before either updates the variable. Both evaluate the availability condition as true, both subtract 1, and the stock reaches $-1$ with double allocation.
+
+\paragraph{3. A worker tells a client that its order is ready while the thread of that client is reading from the same connection. What must you take care of?}
+Because TCP sockets are full-duplex, simultaneous reading and writing are safely supported by the OS kernel. The critical hazard occurs if the worker attempts to write \texttt{ORDER\_READY} while the client connection thread simultaneously writes a response (such as \texttt{MENU\_RES}). We resolve this by enforcing serialized writing through a per-connection \texttt{SemaphoreSlim(1, 1)} wrapper around \texttt{SendAsync}.
+
+\paragraph{4. Why one worker per CPU core? The workers spend their time waiting: what would happen with twice as many?}
+One worker per core matches the optimal allocation for CPU-bound tasks, preventing thread context switching. Because our workers spend their time waiting via non-blocking \texttt{Task.Delay}, they consume near-zero CPU. Doubling the worker count would double the simulated baristas, effectively doubling the concurrent preparation throughput and halving queue latency under heavy load.
+
+\subsection{Task 3 Defense Questions}
+\paragraph{1. How does your server know which connection is the provider?}
+The server identifies the provider through an explicit handshake protocol. Upon connecting, the provider transmits \texttt{REGISTER\_PROVIDER}. The server flags the connection session (\texttt{session.IsProvider = true}) and stores its framer reference in \texttt{\_providerFramer}. Unregistered connections attempting delivery are rejected.
+
+\paragraph{2. A delivery and an order change the stock at the same moment. Show that no change is lost.}
+Both \texttt{TryDeduct()} and \texttt{TryAdd()} acquire the identical mutual exclusion lock \texttt{lock (\_lock)}. Regardless of whether the order or the delivery acquires the lock first, the operations are executed in strict serial order:
+\begin{equation}
+S_{\text{final}} = (S_{\text{initial}} - \Delta_{\text{order}}) + \Delta_{\text{delivery}} = (S_{\text{initial}} + \Delta_{\text{delivery}}) - \Delta_{\text{order}}
+\end{equation}
+Because state reads, updates, and disk writes occur entirely within the critical section, no race conditions or lost updates are mathematically possible.
+
+\paragraph{3. Which thread sends the alert to the provider, and when?}
+The alert is dispatched by the **client connection handler thread** that just executed the order deduction causing inventory to fall below 5 units. It calls \texttt{CheckAndAlertLowStockAsync()} immediately following the deduction.
+
+\subsection{Task 4 Defense Questions}
+\paragraph{1. How does your server notice that a client has disappeared? Which kind of disappearance does it notice at once, and which one not?}
+\begin{itemize}
+    \item \textbf{Noticed Immediately:} Clean closures (TCP FIN, \texttt{ReceiveAsync} returns 0) and crashed processes (TCP RST, \texttt{SocketException}).
+    \item \textbf{Not Noticed Immediately:} Physical cable disconnection or silent router failures. The connection remains half-open until a write attempt fails or TCP keep-alive probes expire.
+\end{itemize}
+
+\paragraph{2. A client disappears while a worker is preparing its order. How does the worker find out and stop, and how do the products get back to the stock?}
+The client disconnect handler cancels the session's \texttt{CancellationTokenSource}. The worker's \texttt{Task.Delay} is immediately interrupted, throwing \texttt{OperationCanceledException}. The worker catches this exception, terminates preparation, and invokes \texttt{\_inventory.ReturnItems(job.Items)}, returning the items atomically to stock.
+
+\paragraph{3. Why must the client receive and read the keyboard at the same time? How does yours do it?}
+The client must display unsolicited server alerts (\texttt{ORDER\_READY}, \texttt{LOW\_STOCK\_ALERT}) instantly, even while the user is typing commands. Our client executes two concurrent asynchronous tasks: \texttt{ListenAsync} continuously reads the socket, while \texttt{RunInteractiveAsync} awaits console keyboard input.
+
+\newpage
+% =========================================================================
+% CHAPTER 9: CONTROL QUESTIONS AND COMPREHENSIVE ANSWERS
+% =========================================================================
+\section{Answers to Control Questions}
+
+\subsection{Question 1: Listening Socket vs Accepted Sockets}
+\paragraph{What is the difference between the listening socket and the sockets returned by accept? How many of each does your server have with five clients and the provider?}
+\begin{itemize}
+    \item \textbf{Listening Socket:} Configured via \texttt{Bind()} and \texttt{Listen()} in the \texttt{LISTEN} state. It cannot send or receive application payload data. Its sole purpose is to listen on a designated local port and accept incoming TCP three-way handshakes (SYN $\rightarrow$ SYN-ACK $\rightarrow$ ACK).
+    \item \textbf{Accepted Socket:} Created by the kernel when \texttt{accept()} extracts an established connection from the completed connection queue. It represents a fully qualified connection (\texttt{ESTABLISHED}) bound to an ephemeral client port, equipped with independent send/receive ring buffers.
+    \item \textbf{Count with 5 clients and 1 provider:} The server maintains **1 listening socket** (port 5050) and **6 accepted sockets** (5 clients + 1 provider), yielding a total of **7 active sockets**.
+\end{itemize}
+
+\subsection{Question 2: Stream Semantics vs Message Framing}
+\paragraph{Why is one send not one receive? How does your protocol deal with it?}
+TCP is an unstructured byte-stream protocol devoid of datagram record boundaries. The socket layer segments data according to MTU/MSS and coalesces packets via Nagle's algorithm. A single \texttt{SendAsync} can be segmented into multiple packets, and multiple \texttt{SendAsync} calls can be merged into a single packet.
+Our protocol resolves this by implementing newline-delimited framing: messages are terminated with $\mathtt{'\backslash n'}$. The receiving \texttt{MessageFramer} accumulates bytes and extracts frames by scanning for delimiter boundaries.
+
+\subsection{Question 3: Socket Disconnection Indicators}
+\paragraph{What does it mean when receive returns 0? And when it fails because the connection was reset?}
+\begin{itemize}
+    \item \textbf{\texttt{ReceiveAsync} returns 0:} Indicates a **graceful shutdown** (EOF). The remote peer cleanly closed its write half of the connection by sending a TCP FIN packet.
+    \item \textbf{\texttt{ReceiveAsync} fails with Connection Reset (\texttt{ECONNRESET}):} Indicates an **abrupt abnormal termination**. The remote peer process was forcibly terminated, crashed, or closed the socket while unread data remained in its receive buffer, triggering a TCP RST flag.
+\end{itemize}
+
+\subsection{Question 4: Producer-Consumer Mapping}
+\paragraph{Where in your server is a producer consumer pattern? Name the producers, the consumers and the queue between them.}
+\begin{itemize}
+    \item \textbf{Producers:} The client connection handler tasks that parse \texttt{ORDER\_REQ} messages.
+    \item \textbf{Queue:} The thread-safe buffer \texttt{BlockingCollection<OrderJob> \_orderQueue}.
+    \item \textbf{Consumers:} The fixed pool of $N = \texttt{Environment.ProcessorCount}$ worker loops executing order preparation.
+\end{itemize}
+
+\subsection{Question 5: Concurrency Scaling and Blocking Threads}
+\paragraph{What does it cost when a thread waits for a client? What would change with 1000 clients?}
+\begin{itemize}
+    \item \textbf{Cost of Blocking Threads:} In synchronous thread-per-client architectures, each waiting thread consumes $\approx 1\text{ MB}$ of allocated stack memory and causes CPU context switching overhead. With 1000 clients, 1000 OS threads would consume $\approx 1\text{ GB}$ of RAM and trigger severe context-switching performance degradation.
+    \item \textbf{Asynchronous Architecture:} Our server uses non-blocking asynchronous I/O (\texttt{ReceiveAsync}, \texttt{AcceptAsync}). When idle, tasks yield their thread back to the runtime thread pool, registering with OS kernel event demultiplexers (\texttt{epoll} on Linux, \texttt{IOCP} on Windows). 1000 idle clients consume negligible CPU and minimal memory.
+\end{itemize}
+
+\subsection{Question 6: Detailed Race Condition Trace}
+\paragraph{Explain step by step a race condition that could happen on your server without its locks.}
+Refer to the detailed step-by-step trace illustrated in Figure~\ref{fig:race_condition} on Page~\pageref{fig:race_condition}. Two threads reading stock simultaneously see adequate quantity, both proceed to deduct, and inventory is corrupted to a negative value with double allocation.
+
+\subsection{Question 7: Connection Identification and Port Sharing}
+\paragraph{What identifies one TCP connection? How can five clients on the same machine all be connected to the same port of the server?}
+A TCP connection is uniquely identified at the transport layer by a **4-tuple**:
+\begin{equation}
+\text{Connection ID} = (\text{Source IP}, \text{Source Port}, \text{Destination IP}, \text{Destination Port})
+\end{equation}
+When five clients on the same machine connect to server port 5050, the Destination IP (\texttt{127.0.0.1}) and Destination Port (\texttt{5050}) are identical for all five. However, the operating system assigns a distinct, unique **ephemeral source port** (e.g. 54101, 54102, 54103, 54104, 54105) to each client socket. Because the 4-tuple is completely unique for each connection, the TCP stack demultiplexes incoming packets to the appropriate socket without conflict.
+
+\newpage
+% =========================================================================
+% CHAPTER 10: CONCLUSION
+% =========================================================================
+\section{Conclusion}
+Laboratory Work No.~2 successfully demonstrated the construction of a robust, concurrent coffee shop server utilizing the raw TCP socket API directly without high-level wrapper abstractions. Through this practical implementation, the following key engineering milestones were achieved:
+\begin{enumerate}
+    \item \textbf{Direct Transport Layer Mastery:} Sockets were managed directly using native system primitives (\texttt{Bind}, \texttt{Listen}, \texttt{AcceptAsync}, \texttt{SendAsync}, \texttt{ReceiveAsync}), respecting full-duplex properties while preventing write collisions via serialized semaphores.
+    \item \textbf{Stream Framing Resolution:} The challenges of TCP fragmentation and packet coalescing were resolved through a clean newline-delimited UTF-8 JSON protocol framing engine with bounded buffer protection.
+    \item \textbf{Scalable Concurrency Architecture:} The Producer-Consumer pattern cleanly decoupled network request handling from order preparation, coordinating a worker pool dimensioned to logical CPU cores.
+    \item \textbf{Thread Safety and Shared State Integrity:} Atomic transactions guarded by mutual exclusion locks prevented race conditions during concurrent order requests, verified by the Last Croissant Battle scenario.
+    \item \textbf{Fault-Tolerant Lifecycle Management:} Abrupt client disconnections were captured immediately, triggering cancellation tokens that aborted active worker cooking and restored 100\% of inventory items.
+    \item \textbf{Bonus Extensions:} Implemented automatic stock persistence across server restarts and verified cross-language socket interoperability using Python clients and providers.
+\end{enumerate}
+
+\end{document}

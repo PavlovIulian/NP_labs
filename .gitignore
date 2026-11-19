@@ -6,6 +6,11 @@
 **/obj/
 bin/
 obj/
+*.user
+*.suo
+
+# Dynamic inventory state
+stock*.json
 
 # LaTeX auxiliary files
 *.aux
@@ -14,6 +19,7 @@ obj/
 *.log
 *.out
 *.toc
+*.xdv
 *.synctex.gz
 
 # Python cache
