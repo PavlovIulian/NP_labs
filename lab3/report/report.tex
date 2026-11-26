@@ -1,0 +1,620 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.5cm,headheight=14.5pt]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath,amssymb}
+\usepackage{fancyhdr}
+\usepackage{hyperref}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{float}
+\usepackage{subcaption}
+\usepackage{microtype}
+\usepackage{tikz}
+\usetikzlibrary{shapes,arrows.meta,positioning,fit,backgrounds,calc}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=black,
+    citecolor=black,
+    filecolor=black,
+    urlcolor=blue,
+    pdftitle={Laboratory Work No. 3: Local Network Chat},
+    pdfauthor={Iulian Pavlov}
+}
+
+% Running header and footer
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{Laboratory Work No. 3 --- Network Programming}
+\rhead{Iulian Pavlov}
+\cfoot{\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\footrulewidth}{0pt}
+
+% Code listing configuration
+\definecolor{codebg}{RGB}{250, 250, 250}
+\definecolor{commentgreen}{RGB}{46, 139, 87}
+\definecolor{keywordblue}{RGB}{0, 70, 180}
+\definecolor{stringred}{RGB}{180, 50, 50}
+
+\lstset{
+    backgroundcolor=\color{codebg},
+    basicstyle=\ttfamily\footnotesize,
+    breaklines=true,
+    frame=single,
+    rulecolor=\color{lightgray},
+    commentstyle=\color{commentgreen}\itshape,
+    keywordstyle=\bfseries\color{keywordblue},
+    stringstyle=\color{stringred},
+    showstringspaces=false,
+    tabsize=2
+}
+
+\setlength{\emergencystretch}{3em}
+
+\begin{document}
+
+% =========================================================================
+% TITLE PAGE
+% =========================================================================
+\hypersetup{pageanchor=false}
+\begin{titlepage}
+\begin{center}
+    \vspace*{0.5cm}
+    {\Large \textbf{TECHNICAL UNIVERSITY OF MOLDOVA}}\\[0.2cm]
+    {\large Faculty of Computers, Informatics and Microelectronics}\\[0.15cm]
+    {\large Department of Software Engineering and Automatics}\\[1.5cm]
+
+    \includegraphics[width=4.5cm]{figures/utm_logo.png}\\[1.8cm]
+
+    {\LARGE \textbf{LABORATORY WORK NO. 3}}\\[0.4cm]
+    {\Large \textbf{A Local Network Chat: Direct UDP Sockets,}}\\[0.2cm]
+    {\Large \textbf{Peer-to-Peer Discovery, Multicast, Unicast,}}\\[0.2cm]
+    {\Large \textbf{and Authenticated Encryption}}\\[0.5cm]
+    {\large Course: Network Programming}\\[3.0cm]
+
+    \begin{minipage}{0.48\textwidth}
+        \textbf{Author:}\\
+        Iulian \textsc{Pavlov}\\
+        Student of group: FAF-241
+    \end{minipage}
+    \hfill
+    \begin{minipage}{0.48\textwidth}
+        \begin{flushright}
+            \textbf{Verified by:}\\
+            Lecturer / Supervisor\\
+            Ernest \textsc{B\^{\i}tca}
+        \end{flushright}
+    \end{minipage}
+
+    \vfill
+    {\large Chi\c{s}in\u{a}u --- 2026}
+\end{center}
+\end{titlepage}
+\hypersetup{pageanchor=true}
+
+% =========================================================================
+% TABLE OF CONTENTS
+% =========================================================================
+\newpage
+\pagenumbering{arabic}
+\setcounter{page}{1}
+
+\tableofcontents
+\newpage
+
+% =========================================================================
+% CHAPTER 1: INTRODUCTION
+% =========================================================================
+\section{Introduction and Objectives}
+
+\subsection{Laboratory Work Context}
+Laboratory Work No. 3 builds on the TCP socket knowledge from Lab 2, extending it to the fundamentals of connectionless, datagram-based communication. Where TCP provides reliability through explicit connection state, retransmission, and ordering guarantees, the User Datagram Protocol (UDP) exposes the raw ``fire-and-forget'' datagram layer of the IP stack. This trade-off enables ultra-low-overhead broadcast and multicast group communication that is impossible to express efficiently with TCP.
+
+The core objective is to implement a fully decentralized, peer-to-peer local network chat application directly atop raw UDP sockets in C\#/.NET 10. Following the strict requirements of the laboratory specification, all high-level framework wrappers---including \texttt{UdpClient}---are strictly avoided. All socket operations are executed directly on \texttt{System.Net.Sockets.Socket}.
+
+\subsection{Peer Architecture Overview}
+Unlike Lab 2's client-server model, Lab 3 employs a symmetric P2P architecture where every participant is an equal peer:
+\begin{itemize}
+    \item \textbf{Public Channel (Multicast):} Messages broadcast to all participants via UDP multicast group \texttt{239.255.42.99}, joined on the shared chat port.
+    \item \textbf{Private Channel (Unicast):} Encrypted 1-to-1 messages delivered directly to the recipient's ephemeral UDP port.
+    \item \textbf{Discovery:} No central directory server; peers discover each other through \texttt{HELLO}/\texttt{ACK-HELLO} handshakes over multicast.
+    \item \textbf{Fault Tolerance:} Heartbeats and timeout-based eviction maintain an up-to-date peer list without server involvement.
+\end{itemize}
+
+\subsection{Specification Requirements Summary}
+\begin{table}[H]
+\centering
+\caption{Laboratory 3 Core Requirements}
+\label{tab:requirements}
+\small
+\begin{tabular}{lll}
+\toprule
+\textbf{Task} & \textbf{Feature} & \textbf{Mechanism} \\
+\midrule
+Task 1 & Raw UDP socket binding and datagram exchange & Direct \texttt{Socket} API \\
+Task 2 & UDP multicast group for public channel & \texttt{AddMembership} + \texttt{239.255.42.99} \\
+Task 2 & Peer discovery: join/leave notifications & \texttt{HELLO}, \texttt{ACK-HELLO}, \texttt{BYE} \\
+Task 3 & Unicast private messages & Ephemeral port registry per peer \\
+Task 3 & AES-256-GCM authenticated encryption & PBKDF2 key derivation + \texttt{AesGcm} \\
+Bonus & Heartbeat + timeout eviction & 5\,s pulse, 15\,s timeout \\
+Bonus & Duplicate username detection & \texttt{TAKEN} message on join collision \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\newpage
+% =========================================================================
+% CHAPTER 2: UDP FUNDAMENTALS AND SOCKET CONFIGURATION
+% =========================================================================
+\section{UDP Fundamentals and Socket Design}
+
+\subsection{TCP vs. UDP: Key Differences}
+The fundamental distinction between TCP (Lab 2) and UDP (Lab 3) is the absence of connection state in UDP:
+\begin{itemize}
+    \item \textbf{Connectionless:} No handshake (SYN/SYN-ACK/ACK). Each datagram is independent.
+    \item \textbf{Unreliable:} No delivery guarantee, no retransmission, no duplicate suppression.
+    \item \textbf{No ordering:} Datagrams can arrive out of order or not at all.
+    \item \textbf{Message-preserving:} Unlike TCP's byte stream, a single \texttt{SendTo} maps exactly to a single \texttt{ReceiveFrom} at the peer (up to the MTU).
+    \item \textbf{Multicast/Broadcast capable:} UDP supports one-to-many delivery natively at the network layer.
+\end{itemize}
+
+\subsection{Dual-Socket Architecture}
+Each peer maintains exactly two raw UDP sockets:
+
+\begin{lstlisting}[language={[Sharp]C}, caption={Dual Socket Initialization in ChatPeer Constructor}]
+// UNICAST socket: for private encrypted messages
+_unicastSocket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+_unicastSocket.Bind(new IPEndPoint(IPAddress.Any, 0)); // OS assigns ephemeral port
+_UnicastPort = ((IPEndPoint)_unicastSocket.LocalEndPoint!).Port;
+
+// MULTICAST socket: for public channel and discovery
+_multicastSocket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+_multicastSocket.SetSocketOption(SocketOptionLevel.Socket,
+    SocketOptionName.ReuseAddress, true);
+_multicastSocket.Bind(new IPEndPoint(IPAddress.Any, chatPort));
+_multicastSocket.SetSocketOption(SocketOptionLevel.IP,
+    SocketOptionName.AddMembership,
+    new MulticastOption(IPAddress.Parse("239.255.42.99"), IPAddress.Any));
+_multicastSocket.SetSocketOption(SocketOptionLevel.IP,
+    SocketOptionName.MulticastLoopback, true);
+\end{lstlisting}
+
+The design rationale for two separate sockets:
+\begin{enumerate}
+    \item \textbf{Port-sharing problem:} When running multiple peers on the same machine, all share the same \texttt{chatPort}. \texttt{SO\_REUSEADDR} allows multiple processes to bind the same port. However, a unicast packet sent to \texttt{127.0.0.1:chatPort} would reach only \emph{one} of the listening processes (OS choice). By advertising a separate ephemeral \texttt{\_UnicastPort} in discovery messages, private messages bypass this ambiguity entirely.
+    \item \textbf{Separation of concerns:} Multicast traffic (public) and unicast traffic (private) are handled by dedicated receive loops that operate concurrently.
+\end{enumerate}
+
+\subsection{Why \texttt{SO\_REUSEADDR} Is Required}
+When multiple instances run on the same host (a common lab scenario), each process must bind the \emph{same} multicast port. By default, the OS rejects a second \texttt{bind()} call to an already-bound port with \texttt{EADDRINUSE}. Setting \texttt{SO\_REUSEADDR = true} relaxes this restriction, allowing all local peers to co-join the multicast group on the shared port and each receive multicast datagrams.
+
+\begin{table}[H]
+\centering
+\caption{Socket Configuration Summary}
+\label{tab:sockets}
+\begin{tabular}{lll}
+\toprule
+\textbf{Socket} & \textbf{Bound Address} & \textbf{Purpose} \\
+\midrule
+\texttt{\_multicastSocket} & \texttt{0.0.0.0:chatPort} & Public messages, peer discovery, heartbeats \\
+\texttt{\_unicastSocket} & \texttt{0.0.0.0:0} (ephemeral) & Private encrypted messages \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\newpage
+% =========================================================================
+% CHAPTER 3: PROTOCOL AND MESSAGE DESIGN
+% =========================================================================
+\section{Protocol Specification and Message Design}
+
+\subsection{Message Envelope}
+All messages are JSON-serialized and transmitted as raw UTF-8 byte arrays (no framing delimiter needed since UDP preserves datagram boundaries):
+
+\begin{lstlisting}[language={[Sharp]C}, caption={NetworkMessage Envelope}]
+public class NetworkMessage
+{
+    public string Type { get; set; }       // Message type constant
+    public Guid SenderId { get; set; }     // Unique session ID (prevents self-echo)
+    public string SenderName { get; set; } // Human-readable username
+    public int PrivatePort { get; set; }   // Sender's unicast port (for private DMs)
+    public string Content { get; set; }    // Plaintext or base64-encoded ciphertext
+    public byte[] Nonce { get; set; }      // AES-GCM 12-byte nonce (private only)
+    public byte[] Tag { get; set; }        // AES-GCM 16-byte auth tag (private only)
+    public DateTime TimeStamp { get; set; }
+}
+\end{lstlisting}
+
+\subsection{Message Types}
+\begin{table}[H]
+\centering
+\caption{Protocol Message Types}
+\label{tab:protocol}
+\begin{tabular}{lll}
+\toprule
+\textbf{Type String} & \textbf{Direction} & \textbf{Description} \\
+\midrule
+\texttt{HELLO} & Peer $\rightarrow$ Multicast & Announce join; triggers discovery \\
+\texttt{ACK-HELLO} & Peer $\rightarrow$ Peer (unicast) & Acknowledge new peer; share unicast port \\
+\texttt{BYE} & Peer $\rightarrow$ Multicast & Clean departure announcement \\
+\texttt{HEARTBEAT} & Peer $\rightarrow$ Multicast & Keep-alive pulse every 5 seconds \\
+\texttt{PUBLIC} & Peer $\rightarrow$ Multicast & Public chat message \\
+\texttt{PRIVATE} & Peer $\rightarrow$ Peer (unicast) & AES-256-GCM encrypted private message \\
+\texttt{TAKEN} & Peer $\rightarrow$ Peer (unicast) & Notify joining peer: username collision \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Message Validation}
+Every received datagram is validated before processing. The \texttt{Validate()} function enforces structural integrity:
+\begin{itemize}
+    \item Type must be a known constant from \texttt{MessageTypes.All} (a \texttt{FrozenSet}).
+    \item \texttt{SenderName} must be non-empty.
+    \item \texttt{SenderId} must not be \texttt{Guid.Empty}.
+    \item For \texttt{PUBLIC}: \texttt{Content.Length $\le$ 500}.
+    \item For \texttt{PRIVATE}: \texttt{Nonce} must be 12 bytes, \texttt{Tag} must be 16 bytes.
+\end{itemize}
+
+Datagrams failing validation are silently dropped and logged as \texttt{DROPPED} in the audit file, without crashing the peer.
+
+\newpage
+% =========================================================================
+% CHAPTER 4: PEER DISCOVERY AND LIFECYCLE
+% =========================================================================
+\section{Peer Discovery and Lifecycle Management}
+
+\subsection{Join Handshake (HELLO / ACK-HELLO)}
+When a peer starts, it immediately broadcasts a \texttt{HELLO} datagram to the multicast group. This triggers a two-phase discovery:
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+    node distance=1.5cm,
+    font=\footnotesize,
+    arrow/.style={-{Stealth[scale=0.9]}, thick},
+    dasharrow/.style={-{Stealth[scale=0.9]}, thick, dashed}
+]
+    \node (peerA) at (0,0) {\textbf{Peer A (Ion)}};
+    \node (peerB) at (6,0) {\textbf{Peer B (Ana)}};
+    \node (peerC) at (12,0) {\textbf{Peer C (Maria)}};
+
+    \draw[thick] (peerA) -- (0,-7);
+    \draw[thick] (peerB) -- (6,-7);
+    \draw[thick] (peerC) -- (12,-7);
+
+    % Join
+    \draw[arrow] (0,-1.0) -- node[above, sloped, font=\scriptsize] {\texttt{HELLO} (multicast)} (6,-1.5);
+    \draw[arrow] (0,-1.0) -- node[above, sloped, font=\scriptsize] {} (12,-2.0);
+
+    % ACK responses
+    \draw[arrow, blue!70!black] (6,-2.5) -- node[above, sloped, font=\scriptsize] {\texttt{ACK-HELLO} (unicast to Ion)} (0,-3.0);
+    \draw[arrow, blue!70!black] (12,-3.0) -- node[above, sloped, font=\scriptsize] {\texttt{ACK-HELLO} (unicast to Ion)} (0,-3.5);
+
+    % Public chat
+    \draw[arrow, green!60!black] (0,-4.5) -- node[above, sloped, font=\scriptsize] {\texttt{PUBLIC}: ``Hello everyone!'' (multicast)} (6,-5.0);
+    \draw[arrow, green!60!black] (0,-4.5) -- (12,-5.5);
+
+    % Private
+    \draw[arrow, red!70!black] (0,-6.0) -- node[above, sloped, font=\scriptsize] {\texttt{PRIVATE}: encrypted (unicast to Ana)} (6,-6.0);
+
+\end{tikzpicture}
+\caption{Peer Discovery, Public Message, and Private Message Sequence}
+\label{fig:sequence}
+\end{figure}
+
+Each existing peer that receives a \texttt{HELLO}:
+\begin{enumerate}
+    \item Checks if the new peer's username equals its own. If so, sends \texttt{TAKEN} via unicast to the new peer's unicast port (embedded in the \texttt{HELLO} message).
+    \item Otherwise, adds the new peer to its local registry with the peer's unicast endpoint, and responds with \texttt{ACK-HELLO} (unicast) containing its own \texttt{PrivatePort}.
+\end{enumerate}
+
+The joining peer awaits 800\,ms for \texttt{ACK-HELLO} and \texttt{TAKEN} responses before declaring the join successful.
+
+\subsection{Username Collision Detection}
+If two peers share the same username, the protocol detects and resolves this:
+
+\begin{lstlisting}[language={[Sharp]C}, caption={Username Collision Handling}]
+case MessageTypes.introduce: // HELLO received
+{
+    if (message.SenderName == _Username)
+    {
+        // Send TAKEN to the joiner's unicast port
+        NetworkMessage taken = new() {
+            Type = MessageTypes.usernameTaken,
+            SenderId = _MyId,
+            SenderName = _Username
+        };
+        await SendMessageAsync(_unicastSocket, taken,
+            new IPEndPoint(remoteEndPoint.Address, message.PrivatePort));
+    }
+    else { /* Register peer and send ACK-HELLO */ }
+    break;
+}
+case MessageTypes.usernameTaken:
+{
+    Console.WriteLine($"* Error: Username '{_Username}' is already in use.");
+    _cts.Cancel(); // Abort immediately
+    break;
+}
+\end{lstlisting}
+
+\subsection{Heartbeat and Timeout Eviction}
+Peers cannot rely on TCP connection state to detect disconnections. Instead:
+\begin{itemize}
+    \item Every 5 seconds, each peer broadcasts a \texttt{HEARTBEAT} datagram to the multicast group.
+    \item Every 2 seconds, a cleanup loop scans all registered peers. Any peer whose \texttt{LastSeen} timestamp is more than 15 seconds ago is considered offline and evicted.
+\end{itemize}
+
+This ensures that crashed peers (without sending \texttt{BYE}) are detected within 17 seconds of their last heartbeat.
+
+\newpage
+% =========================================================================
+% CHAPTER 5: ENCRYPTION AND PRIVATE MESSAGING
+% =========================================================================
+\section{Cryptography: AES-256-GCM Authenticated Encryption}
+
+\subsection{Threat Model}
+On a local network, any host can capture multicast UDP datagrams using tools like Wireshark. Without encryption:
+\begin{enumerate}
+    \item A passive eavesdropper reads all private messages in plaintext.
+    \item An active attacker could modify datagrams and forge messages.
+\end{enumerate}
+
+UDP's 16-bit checksum provides no protection against intentional tampering---an attacker who modifies a datagram simply recomputes the public checksum formula. We therefore require a \emph{keyed} cryptographic construction.
+
+\subsection{Key Derivation: PBKDF2-SHA256}
+Rather than using the passphrase directly as an encryption key, we derive a cryptographically strong 256-bit key using PBKDF2 (Password-Based Key Derivation Function 2):
+
+\begin{lstlisting}[language={[Sharp]C}, caption={PBKDF2 Key Derivation}]
+private static readonly byte[] _Salt = Encoding.UTF8.GetBytes("np-chat-lab3-salt");
+private const int _Iterations = 100_000;  // NIST SP 800-132 recommended minimum
+private const int _OutputLength = 32;      // 256-bit AES key
+
+private readonly byte[] _key = Rfc2898DeriveBytes.Pbkdf2(
+    passphrase,
+    _Salt,
+    _Iterations,
+    HashAlgorithmName.SHA256,
+    _OutputLength);
+\end{lstlisting}
+
+PBKDF2 applies HMAC-SHA256 iteratively 100,000 times, making brute-force dictionary attacks computationally expensive. All peers sharing the same passphrase independently derive the identical 256-bit key without key exchange.
+
+\subsection{AES-256-GCM Encryption}
+Messages are encrypted using AES-256 in Galois/Counter Mode (GCM), which provides both:
+\begin{itemize}
+    \item \textbf{Confidentiality:} 256-bit AES stream cipher encrypts plaintext.
+    \item \textbf{Authenticity:} GHASH produces a 128-bit authentication tag.
+\end{itemize}
+
+Each private message uses a fresh 12-byte random nonce:
+\begin{equation}
+(C, \text{Tag}) = \text{AES-256-GCM}_{\text{Key}}(N_{\text{random}},\; P)
+\end{equation}
+where $C$ is the ciphertext, $N_{\text{random}}$ is the 12-byte nonce, $P$ is the plaintext, and Tag is the 16-byte authentication tag.
+
+\begin{lstlisting}[language={[Sharp]C}, caption={Encrypt and Decrypt Methods}]
+public (string, byte[], byte[]) Encrypt(string plainText)
+{
+    byte[] plainBytes = Encoding.UTF8.GetBytes(plainText);
+    byte[] nonce = RandomNumberGenerator.GetBytes(12);  // Fresh nonce per message
+    byte[] cipherBytes = new byte[plainBytes.Length];
+    byte[] tag = new byte[16];
+    using var aes = new AesGcm(_key, 16);
+    aes.Encrypt(nonce, plainBytes, cipherBytes, tag);
+    return (Convert.ToBase64String(cipherBytes), nonce, tag);
+}
+
+public string? Decrypt(string cipherText, byte[] nonce, byte[] tag)
+{
+    try {
+        byte[] cipherBytes = Convert.FromBase64String(cipherText);
+        byte[] plainBytes = new byte[cipherBytes.Length];
+        using var aes = new AesGcm(_key, 16);
+        aes.Decrypt(nonce, cipherBytes, tag, plainBytes); // Throws if tag invalid!
+        return Encoding.UTF8.GetString(plainBytes);
+    }
+    catch { return null; }  // Authentication failure = tampered datagram
+}
+\end{lstlisting}
+
+The nonce and tag are transmitted alongside the ciphertext in the \texttt{NetworkMessage} JSON envelope. If the authentication tag fails verification (the datagram was tampered), \texttt{AesGcm.Decrypt} throws an exception, the message is silently dropped, and the incident is logged.
+
+\newpage
+% =========================================================================
+% CHAPTER 6: CONCURRENCY MODEL
+% =========================================================================
+\section{Concurrency Model}
+
+\subsection{Background Task Architecture}
+Each peer runs five concurrent asynchronous loops:
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+    node distance=0.9cm,
+    box/.style={rectangle, draw=blue!60!black, thick, fill=blue!8, text width=5cm, align=center, minimum height=0.9cm, rounded corners=2pt},
+    font=\footnotesize
+]
+    \node[box] (rl1) {\textbf{ReceiveLoopAsync (Multicast)} \\ Reads PUBLIC, HELLO, ACK-HELLO,\\HEARTBEAT, BYE from multicast socket};
+    \node[box, below=of rl1] (rl2) {\textbf{ReceiveLoopAsync (Unicast)} \\ Reads PRIVATE, TAKEN, ACK-HELLO\\from dedicated ephemeral socket};
+    \node[box, below=of rl2] (hb) {\textbf{HeartbeatLoopAsync} \\ Broadcasts HEARTBEAT every 5s};
+    \node[box, below=of hb] (cl) {\textbf{CleanupLoopAsync} \\ Evicts stale peers every 2s};
+    \node[box, below=of cl] (ui) {\textbf{Main Thread (Console I/O)} \\ Reads user commands, sends messages};
+\end{tikzpicture}
+\caption{Concurrent Task Architecture per Peer}
+\label{fig:tasks}
+\end{figure}
+
+All five loops share access to the \texttt{\_peers} dictionary (a \texttt{ConcurrentDictionary<string, PeerInfo>}) and the \texttt{\_cts} cancellation token source. All loops are linked to the same cancellation token, so calling \texttt{\_cts.Cancel()} in the \texttt{TAKEN} or \texttt{/quit} handler immediately terminates all loops cleanly.
+
+\subsection{Thread Safety}
+\begin{itemize}
+    \item \textbf{Peer registry:} \texttt{ConcurrentDictionary<string, PeerInfo>} provides lock-free, thread-safe concurrent reads and updates from both receive loops and the cleanup loop.
+    \item \textbf{Log file:} The \texttt{Logger} class serializes all file writes using \texttt{lock (\_lock)}, preventing interleaved log lines from concurrent receive loops.
+    \item \textbf{UDP send safety:} Unlike TCP's stream socket, UDP's \texttt{SendTo} is an atomic operation at the kernel level for a single datagram, so concurrent sends from different async contexts do not interleave bytes.
+\end{itemize}
+
+\newpage
+% =========================================================================
+% CHAPTER 7: FAULT TOLERANCE
+% =========================================================================
+\section{Fault Tolerance and Error Recovery}
+
+\subsection{Handling Dropped Datagrams}
+UDP provides no delivery guarantee. The protocol handles this at the application level:
+\begin{itemize}
+    \item \textbf{Discovery:} If an \texttt{ACK-HELLO} is lost, the joining peer does not register the responding peer. The heartbeat mechanism will eventually provide an opportunity for re-registration on the next \texttt{HEARTBEAT}.
+    \item \textbf{Public messages:} No delivery guarantee is required by the specification. If a \texttt{PUBLIC} datagram is lost, the message simply does not appear on the peer's console.
+    \item \textbf{Private messages:} No retransmission is implemented. The user may resend the message manually.
+\end{itemize}
+
+\subsection{Malformed Datagram Handling}
+Every datagram is processed defensively:
+\begin{lstlisting}[language={[Sharp]C}, caption={Defensive Deserialization in ReceiveLoopAsync}]
+try {
+    message = NetworkMessage.DeserializeFromUTF8(receivedBytes);
+} catch {
+    _logger.LogActivity("DROPPED", result.RemoteEndPoint, "MALFORMED",
+                        result.ReceivedBytes, "Invalid JSON");
+    continue; // Never crash on bad data
+}
+if (message == null || !NetworkMessage.Validate(message)) {
+    _logger.LogActivity("DROPPED", ...);
+    continue;
+}
+if (message.SenderId == _MyId) continue; // Ignore own multicast echo
+\end{lstlisting}
+
+\subsection{Clean Shutdown vs. Crash}
+\begin{itemize}
+    \item \textbf{Clean \texttt{/quit}:} The peer sends a \texttt{BYE} datagram to the multicast group. All peers immediately remove it from their registry. The user sees ``\texttt{* Ion left the chat.}'' within milliseconds.
+    \item \textbf{Crash / network failure:} No \texttt{BYE} is sent. The peer is evicted after the cleanup loop detects that \texttt{LastSeen > 15\,s}. Maximum eviction latency = 15\,s (heartbeat timeout) + 2\,s (cleanup interval) = 17 seconds.
+\end{itemize}
+
+\newpage
+% =========================================================================
+% CHAPTER 8: DEFENSE QUESTIONS
+% =========================================================================
+\section{Answers to Defense Questions}
+
+\subsection{1. UDP vs. TCP for chat: why UDP for multicast?}
+TCP is fundamentally connection-oriented: each logical channel requires an individual three-way handshake between exactly two endpoints. To broadcast a message to $N$ peers with TCP, the sender would need $N$ separate connections. UDP multicast delivers a \emph{single} datagram to all group members via a Class~D IP address (\texttt{239.0.0.0/8}), with the network infrastructure replicating the datagram at the router/switch level. This makes UDP the only practical transport for one-to-many group communication.
+
+\subsection{2. What happens when a datagram is lost?}
+UDP provides \emph{no} delivery guarantee. A lost \texttt{PUBLIC} datagram simply results in one peer not seeing the message---there is no retransmission, no NACK, and no timeout. For peer discovery, a lost \texttt{ACK-HELLO} means the joining peer does not immediately see the responding peer; however, the responding peer's next \texttt{HEARTBEAT} will update \texttt{LastSeen} and can serve as a re-discovery trigger. For \texttt{PRIVATE} messages, the message is simply not delivered; the user can resend.
+
+\subsection{3. Why can two processes both bind the same UDP port?}
+Normally, the OS rejects \texttt{bind()} to an already-bound port with \texttt{EADDRINUSE}. Setting \texttt{SO\_REUSEADDR = true} on the multicast socket relaxes this restriction, allowing multiple processes on the same machine to bind the same local port. Each process receives a copy of every incoming multicast datagram addressed to that port. This is essential when running multiple peer instances locally for testing, since all must receive group messages on the shared \texttt{chatPort}.
+
+\subsection{4. Broadcast vs. multicast: difference and which does the chat use?}
+\textbf{Broadcast} (\texttt{255.255.255.255} or subnet broadcast) delivers a datagram to every host on the local network segment, interrupting every host's NIC and OS network stack regardless of interest. \textbf{Multicast} (\texttt{239.255.42.99}, a Class~D address) delivers only to hosts that have explicitly joined the multicast group via IGMP (\texttt{IP\_ADD\_MEMBERSHIP}). The chat uses \textbf{multicast}, which is more efficient and considerate of non-participating hosts.
+
+Switching to broadcast would require: removing \texttt{AddMembership}/\texttt{MulticastLoopback}, enabling \texttt{SO\_BROADCAST}, and sending to \texttt{255.255.255.255} instead of the multicast address.
+
+\subsection{5. How many sockets does the chat use and why two?}
+Each peer uses exactly \textbf{2 raw UDP sockets}:
+\begin{enumerate}
+    \item \texttt{\_multicastSocket}: Bound to \texttt{0.0.0.0:chatPort} with \texttt{ReuseAddress = true}, joined to \texttt{239.255.42.99}. Used for all group communication (public chat, discovery, heartbeats). \texttt{SO\_REUSEADDR} allows multiple local peers to share the port.
+    \item \texttt{\_unicastSocket}: Bound to \texttt{0.0.0.0:0} (OS assigns an ephemeral port). Used exclusively for private unicast messages directed to a single recipient. The ephemeral port is advertised in \texttt{HELLO}/\texttt{ACK-HELLO} so peers know where to send private messages.
+\end{enumerate}
+If only one socket were used for both, a unicast \texttt{PRIVATE} packet sent to the shared \texttt{chatPort} could be received by any of the multiple local processes bound to that port---the wrong peer might receive it.
+
+\subsection{6. Why is the UDP checksum not enough against intentional tampering?}
+The UDP 16-bit checksum is a simple 1's-complement sum of the header and payload. Its algorithm is entirely public, deterministic, and uses no secret key. An attacker who intercepts a datagram, modifies its content, and recomputes the checksum can produce a modified datagram that passes the receiver's checksum check undetected.
+
+By contrast, AES-GCM's 16-byte authentication tag is computed with a secret key (derived from the shared passphrase). An attacker without the key cannot forge a valid tag for a modified ciphertext, as doing so would require breaking AES-GCM---computationally infeasible with a 256-bit key.
+
+\newpage
+% =========================================================================
+% CHAPTER 9: INTEROPERABILITY WITH PEER
+% =========================================================================
+\section{Interoperability with Lab Partner}
+
+The chat application is fully compatible with the peer implementation at \url{https://github.com/Vitalieww/NP_Labs/tree/lab_3/lab_3}. Both implementations share the identical:
+\begin{itemize}
+    \item JSON message envelope schema (\texttt{Type}, \texttt{SenderId}, \texttt{SenderName}, \texttt{PrivatePort}, \texttt{Content}, \texttt{Nonce}, \texttt{Tag}, \texttt{TimeStamp})
+    \item Message type constants (\texttt{HELLO}, \texttt{ACK-HELLO}, \texttt{HEARTBEAT}, \texttt{BYE}, \texttt{PUBLIC}, \texttt{PRIVATE}, \texttt{TAKEN})
+    \item Multicast group address \texttt{239.255.42.99}
+    \item AES-256-GCM encryption with PBKDF2-SHA256 key derivation, salt \texttt{np-chat-lab3-salt}, 100,000 iterations
+\end{itemize}
+
+\subsection{Connection Instructions}
+Both machines must be on the same IPv4 subnet (e.g.\ the same Wi-Fi network). My machine runs Linux (Arch/Omarchy, \texttt{wlo1} on \texttt{172.18.0.0/20}); my lab partner runs Windows~11 on ARM64.
+\begin{lstlisting}[language=bash, numbers=none]
+# My machine (Linux)
+cd NP_labs/lab3
+dotnet run -- Iulian 9000 sharedpassword
+
+# Partner's machine (Windows), from his repository
+cd NP_Labs/lab_3
+dotnet run -- Vitalie 9000 sharedpassword
+
+# Commands once running:
+#   hello everyone        -> public message to all (multicast)
+#   /msg Vitalie hi there -> AES-GCM encrypted private message (unicast)
+#   /users                -> list online peers and their endpoints
+#   /quit                 -> clean disconnect (BYE)
+\end{lstlisting}
+
+Both peers must use the \textbf{same port} (it selects the multicast destination \texttt{239.255.42.99:port}) and the \textbf{same passphrase} (it determines the AES key; with different passphrases, GCM tag verification fails and private messages are dropped and logged as \texttt{Decryption Failed.}).
+
+\subsection{Host Firewall Configuration}
+During the first integration test, no datagrams arrived at all, not even between two peers on the same machine, although outgoing \texttt{HELLO}/\texttt{HEARTBEAT} entries were present in the audit log. The cause was the Linux host firewall (\texttt{ufw}, default policy \emph{deny incoming}): multicast datagrams, including those looped back by \texttt{IP\_MULTICAST\_LOOP}, enter through the \texttt{wlo1} interface and pass through the \texttt{INPUT} chain, where they were dropped. Unicast to the machine's own address worked, because it traverses the loopback interface, which \texttt{ufw} always allows.
+
+Because private messages target an OS-assigned \emph{ephemeral} port that changes on every run, opening a single port is not sufficient. The rule therefore allows UDP from the local subnet only:
+\begin{lstlisting}[language=bash, numbers=none]
+sudo ufw allow from 172.18.0.0/20 proto udp comment 'NP lab3 P2P chat'
+\end{lstlisting}
+On the Windows side, the equivalent step is to accept the Windows Defender Firewall prompt for \texttt{dotnet.exe} on \emph{Private} networks (the network profile must be \emph{Private}, not \emph{Public}).
+
+\subsection{Troubleshooting Checklist}
+\begin{itemize}
+    \item \textbf{Peers see each other's public messages but not \texttt{/msg}:} the firewall allows the chat port but not ephemeral ports, or the passphrases differ.
+    \item \textbf{Nothing arrives across machines but local tests work:} many campus and public Wi-Fi networks enable \emph{client isolation} or filter multicast/IGMP. A phone hotspot or a home router gives both laptops a plain shared subnet.
+    \item \textbf{Windows sends multicast on the wrong adapter:} with Hyper-V/WSL/VPN adapters present, \texttt{IPAddress.Any} may select a virtual interface; disabling the extra adapters fixes the default multicast route.
+    \item \textbf{Diagnosis:} each peer writes \texttt{chat\_<name>\_<port>.log}; a \texttt{SENT} line without a matching \texttt{RECEIVED} line on the other side points at the network or firewall, while a \texttt{DROPPED} line names the exact validation or decryption failure.
+\end{itemize}
+
+\subsection{Integration Bug Found and Fixed}
+While porting the code, the \texttt{HEARTBEAT} branch of \texttt{HandleMessageAsync} was accidentally merged into the \texttt{ACK-HELLO} branch. The program still compiled, but heartbeats were silently ignored, so every remote peer was evicted after 15\,s and reported as ``left the chat'' while still online. Restoring the separate \texttt{case MessageTypes.heartbeat} branch (refresh \texttt{LastSeen}, or register the peer if it is unknown) fixed the eviction.
+
+\subsection{Console Rendering Improvement}
+Because the receive loops print from background tasks while the main thread blocks in \texttt{Console.ReadLine()}, an incoming message was originally written straight into the half-typed input line (e.g.\ typing \texttt{ujjj} and receiving a message produced \texttt{ujjj[general] Ion: salut}). My version replaces this with a small thread-safe console layer (\texttt{lab3/UI/ChatConsole.cs}):
+\begin{itemize}
+    \item Input is read key by key (\texttt{Console.ReadKey(intercept: true)}) into a buffer and drawn after a \texttt{> } prompt on the bottom line.
+    \item Every output line, from any task, goes through \texttt{ChatConsole.WriteLine}, which under a single lock erases the input line (\texttt{\textbackslash r} + ANSI \texttt{ESC[J}), prints the message, and redraws the prompt with the partially typed text, so the two never interleave.
+    \item On \texttt{Enter} the typed line is erased, so a sent message appears once, in the same format as received ones.
+    \item Lines get an \texttt{HH:mm} timestamp and colors: own name green, other names cyan, private messages magenta, system notices yellow, errors red.
+    \item \texttt{Ctrl+C} is handled as \texttt{/quit}, so a \texttt{BYE} is still sent; when input or output is redirected the layer falls back to plain \texttt{ReadLine}/\texttt{WriteLine}.
+\end{itemize}
+This change is purely local presentation; the wire protocol is untouched, so interoperability with the partner's implementation is unaffected.
+
+\newpage
+% =========================================================================
+% CHAPTER 10: CONCLUSIONS
+% =========================================================================
+\section{Conclusions}
+
+Through Laboratory Work No. 3, we designed and implemented a fully decentralized, fault-tolerant local network chat directly atop raw UDP sockets in C\#/.NET 10. The key achievements are:
+
+\begin{enumerate}
+    \item \textbf{Dual-Socket Separation:} Combining a port-shared multicast socket (\texttt{0.0.0.0:chatPort}) for group discovery and public chat with a dedicated ephemeral unicast socket (\texttt{0.0.0.0:0}) for private messages cleanly solves the OS unicast port-sharing ambiguity when running multiple peers on one machine.
+
+    \item \textbf{Resilient Server-less Coordination:} Using unique \texttt{Guid} session IDs, \texttt{HELLO}/\texttt{ACK-HELLO} handshakes, \texttt{TAKEN} collision handling, 5-second heartbeats, and 15-second timeout eviction achieves reliable group membership without any central server.
+
+    \item \textbf{Cryptographic Confidentiality and Integrity:} Stretching passphrases with PBKDF2-SHA256 (100,000 rounds) and encrypting private messages with AES-256-GCM plus unique 12-byte nonces protects private chats from both passive eavesdroppers and active packet tampering. The 16-byte GCM authentication tag ensures that any modification of a datagram in transit is detected and the message silently discarded.
+
+    \item \textbf{Crash-Proof Datagram Handling:} Strict JSON deserialization guards, structural validation, self-echo filtering (by \texttt{SenderId} comparison), and synchronized audit logging guarantee the peer never crashes on malformed or hostile network traffic.
+
+    \item \textbf{Full Protocol Compatibility:} The implementation is wire-compatible with the peer's reference implementation, enabling cross-instance communication with correct username collision detection, public chat, and end-to-end encrypted private messaging.
+\end{enumerate}
+
+\end{document}
+
