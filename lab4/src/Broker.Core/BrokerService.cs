@@ -7,8 +7,10 @@ public class BrokerService
     private readonly ConcurrentDictionary<string, Topic> _topics = new();
     private readonly BlockingCollection<Message> _queue = new();
 
+    private readonly MessageStore _store;
+
     // producers -> consumer
-    public BlockingCollection<Message> Queue =>_queue;
+    public BlockingCollection<Message> Queue => _queue;
 
     private static readonly Regex ValidName = new("^[a-zA-Z0-9_-]{1,64}$");
     public static bool IsValidTopic(string name) => ValidName.IsMatch(name);
@@ -16,14 +18,51 @@ public class BrokerService
     private Topic GetOrCreate(string topic) =>
         _topics.GetOrAdd(topic, name => new Topic(name));
 
-    public Message Publish(string topic, string sender, string body)
+    public BrokerService(MessageStore store)
     {
-        var t = GetOrCreate(topic);
-
-        lock (t.Lock)
+        _store = store;
+        foreach (var (name, messages) in _store.LoadAll())
         {
-            var msg = new Message(t.NextId++, topic, sender, body, DateTimeOffset.UtcNow);
-            t.Messages.Add(msg);
+            var topic = new Topic(name);
+            topic.Messages.AddRange(messages);
+            topic.NextId = messages.Count == 0 ? 1 : messages[^1].Id + 1;
+            _topics[name] = topic;
+        }
+    }
+
+    // public Message Publish(string topic, string sender, string body)
+    // {
+    //     var t = GetOrCreate(topic);
+
+    //     lock (t.Lock)
+    //     {
+    //         var msg = new Message(t.NextId++, topic, sender, body, DateTimeOffset.UtcNow);
+    //         t.Messages.Add(msg);
+    //         _queue.Add(msg); // inside the lock: queue order == id order
+    //         return msg;
+    //     }
+    // }
+
+    public Message Publish(string topicName, string sender, string body)
+    {
+        var topic = _topics.GetOrAdd(topicName, name => new Topic(name));
+
+        lock (topic.Lock)
+        {
+            var msg = new Message(topic.NextId, topicName, sender, body, DateTimeOffset.UtcNow);
+            topic.Messages.Add(msg);
+
+            try
+            {
+                _store.Save(topicName, topic.Messages); // write to disk before confirming
+            }
+            catch
+            {
+                topic.Messages.RemoveAt(topic.Messages.Count - 1); // save failed: undo the add
+                throw;
+            }
+
+            topic.NextId++;  // only after a successful save, so no id is skipped
             _queue.Add(msg); // inside the lock: queue order == id order
             return msg;
         }
@@ -55,7 +94,7 @@ public class BrokerService
     public Dictionary<string, int> ListTopics()
     {
         var result = new Dictionary<string, int>();
-        foreach (var (name,t) in _topics)
+        foreach (var (name, t) in _topics)
         {
             lock (t.Lock)
             {
@@ -67,8 +106,8 @@ public class BrokerService
 
     internal IReadOnlyList<Subscription> SubscribersOf(string topic)
     {
-        if(!_topics.TryGetValue(topic, out var t)) 
-        return Array.Empty<Subscription>();
+        if (!_topics.TryGetValue(topic, out var t))
+            return Array.Empty<Subscription>();
 
         lock (t.Lock)
         {

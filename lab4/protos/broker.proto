@@ -1,0 +1,41 @@
+syntax = "proto3";
+package broker;
+option csharp_namespace = "BrokerProto";
+import "google/protobuf/timestamp.proto";
+
+service Broker {
+  // one request, one answer
+  rpc Publish (PublishRequest) returns (PublishReply);
+  // one request, a stream of answers
+  rpc Subscribe (SubscribeRequest) returns (stream Message);
+  // the topics, and their sizes
+  rpc ListTopics (ListTopicsRequest) returns (ListTopicsReply);
+}
+
+message Message {
+  int64 id = 1;
+  string topic = 2;
+  string sender = 3;
+  string body = 4;
+  google.protobuf.Timestamp time = 5;
+}
+
+message PublishRequest {
+  string topic = 1;
+  string sender = 2;
+  string body = 3;
+}
+
+message PublishReply {
+  Message message = 1;
+}
+
+message SubscribeRequest {
+  string topic = 1;
+}
+
+message ListTopicsRequest {}
+
+message ListTopicsReply {
+  map<string, int64> topics = 1;
+}

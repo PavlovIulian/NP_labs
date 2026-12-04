@@ -7,7 +7,9 @@ using Broker.Core;
 var prefix = args.Length > 0 ? args[0] : "http://localhost:5000/";
 var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
 
-var broker = new BrokerService();
+// var broker = new BrokerService();
+var broker = new BrokerService(new MessageStore("data"));
+var tokens = new TokenStore("tokens.json");
 new DeliveryWorker(broker).Start();
 
 var listener = new HttpListener();
@@ -87,6 +89,19 @@ async Task HandlePublish(HttpListenerContext ctx, string topic, string client)
         return;
     }
 
+    var auth = tokens.Check(ctx.Request.Headers["Authorization"], topic, out var who);
+    if (auth == AuthResult.Unauthenticated)
+    {
+        ctx.Response.AddHeader("WWW-Authenticate", "Bearer");
+        await Error(ctx, 401, "missing or unknown token", client, "PUBLISH", topic);
+        return;
+    }
+    if (auth == AuthResult.Forbidden)
+    {
+        await Error(ctx, 403, $"{who!.Publisher} may not publish to {topic}", client, "PUBLISH", topic);
+        return;
+    }
+
     PublishRequest? req;
     try
     {
@@ -98,13 +113,16 @@ async Task HandlePublish(HttpListenerContext ctx, string topic, string client)
         return;
 
     }
-    if (req is null || string.IsNullOrWhiteSpace(req.Sender) || string.IsNullOrWhiteSpace(req.Body))
+    // if (req is null || string.IsNullOrWhiteSpace(req.Sender) || string.IsNullOrWhiteSpace(req.Body))
+    if (req is null || string.IsNullOrWhiteSpace(req.Body))
     {
-        await Error(ctx, 400, "fields sender and body are required", client, "PUBLISH", topic);
+        // await Error(ctx, 400, "fields sender and body are required", client, "PUBLISH", topic);
+        await Error(ctx, 400, "field body is required", client, "PUBLISH", topic);
         return;
     }
 
-    var msg = broker.Publish(topic, req.Sender, req.Body);
+    // var msg = broker.Publish(topic, req.Sender, req.Body);
+    var msg = broker.Publish(topic, who!.Publisher, req.Body);
     await WriteJson(ctx, 202, msg);
     Log.Write(client, "PUBLISH", topic, msg.Id, "202 Accepted");
 }
